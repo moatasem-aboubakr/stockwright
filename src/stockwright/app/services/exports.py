@@ -9,6 +9,7 @@ import os
 import tempfile
 import uuid
 import zipfile
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,10 @@ from stockwright.app.models import (
     Job,
     JobStatus,
     Membership,
+    OneTimeToken,
     Organization,
     Subscription,
+    TokenPurpose,
     Usage,
     User,
 )
@@ -41,6 +44,19 @@ from stockwright.app.storage import export_path
 
 EXPORT_FORMAT_VERSION = 1
 _BATCH = 5_000
+
+# Platform tables that hold organisation rows, and the export document carrying them. Secret columns (key and
+# token hashes) are never selected; tests/platform/test_exports_deletion.py checks this mapping is complete.
+PLATFORM_DOCUMENTS: dict[str, str] = {
+    "organizations": "organization.json",
+    "memberships": "members.json",
+    "subscriptions": "subscription.json",
+    "usage": "usage.json",
+    "api_keys": "api_keys.json",
+    "audit_log": "audit_log.json",
+    "jobs": "jobs.json",
+    "one_time_tokens": "invitations.json",
+}
 
 
 def request_export(db: Session, access: OrgAccess) -> Job:
@@ -142,6 +158,21 @@ def _metadata_documents(db: Session, org_id: uuid.UUID) -> dict[str, Any]:
             )
             for a in db.scalars(select(AuditLog).where(AuditLog.org_id == org_id).order_by(AuditLog.id))
         ],
+        # Job history without payloads (they hold internal ids, and e-mail jobs may name a recipient).
+        "jobs.json": [
+            _row_dict(
+                j, ["id", "kind", "status", "attempts", "error", "created_by", "created_at", "finished_at"]
+            )
+            for j in db.scalars(select(Job).where(Job.org_id == org_id).order_by(Job.created_at, Job.id))
+        ],
+        "invitations.json": [
+            _row_dict(t, ["id", "email", "role", "created_by", "created_at", "expires_at", "used_at"])
+            for t in db.scalars(
+                select(OneTimeToken)
+                .where(OneTimeToken.org_id == org_id, OneTimeToken.purpose == TokenPurpose.INVITE.value)
+                .order_by(OneTimeToken.created_at, OneTimeToken.id)
+            )
+        ],
     }
 
 
@@ -164,17 +195,20 @@ def build_export(
             with database.tenant_tx(org_id) as db:
                 for model in TENANT_MODELS:
                     counts[model.__tablename__] = _write_table(archive, db, model, org_id)
+            generated_at = utcnow()
             manifest = {
                 "format_version": EXPORT_FORMAT_VERSION,
                 "org_id": str(org_id),
-                "generated_at": utcnow().isoformat(),
+                "generated_at": generated_at.isoformat(),
                 "tables": counts,
             }
             archive.writestr("manifest.json", _json_bytes(manifest))
         tmp.replace(destination)
     finally:
         tmp.unlink(missing_ok=True)
-    return {"rows": counts, "bytes": destination.stat().st_size}
+    # Worker maintenance deletes the archive after this (services/retention.py); downloads then answer 410.
+    expires_at = generated_at + timedelta(days=settings.retention_export_days)
+    return {"rows": counts, "bytes": destination.stat().st_size, "expires_at": expires_at.isoformat()}
 
 
 def _write_table(archive: zipfile.ZipFile, db: Session, model: type[Base], org_id: uuid.UUID) -> int:

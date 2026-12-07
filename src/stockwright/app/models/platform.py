@@ -138,6 +138,10 @@ class Organization(Base):
         enum_check("plan", Plan),
         CheckConstraint("char_length(name) BETWEEN 1 AND 100", name="name_length"),
         CheckConstraint("slug ~ '^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$'", name="slug_format"),
+        # Migration 0002_demo_dataset; declared here so the ORM metadata matches the migrated schema.
+        CheckConstraint(
+            "demo_dataset IS NULL OR demo_dataset ~ '^[a-z0-9_]{1,64}$'", name="demo_dataset_format"
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -146,6 +150,8 @@ class Organization(Base):
     plan: Mapped[str] = mapped_column(default=Plan.FREE.value, server_default=Plan.FREE.value)
     created_at: Mapped[datetime] = now_default()
     deleted_at: Mapped[datetime | None]
+    # Set only by ``stockwright seed-demo`` (services/demo.py); NULL for every real organisation.
+    demo_dataset: Mapped[str | None]
 
 
 class Membership(Base):

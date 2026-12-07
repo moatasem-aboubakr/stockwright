@@ -19,7 +19,7 @@ from stockwright.app.config import Settings
 
 # Alembic revision the code expects; /readyz reports not-ready until the database is migrated to it.
 # tests/platform/test_migrations.py asserts it equals the head of migrations/versions.
-MIGRATION_HEAD = "0002_demo_dataset"
+MIGRATION_HEAD = "0003_retention"
 
 
 def utcnow() -> datetime:
@@ -38,6 +38,9 @@ def create_db_engine(settings: Settings, *, pool_size: int | None = None) -> Eng
     return create_engine(
         settings.sqlalchemy_url,
         pool_pre_ping=True,
+        # Error messages (logged tracebacks, jobs.error) must not echo bound parameters: e-mail addresses,
+        # client IPs, token hashes (docs/privacy/PRIVACY_REVIEW.md §8).
+        hide_parameters=True,
         pool_size=pool_size or settings.database_pool_size,
         max_overflow=settings.database_max_overflow,
         pool_timeout=settings.database_pool_timeout_seconds,

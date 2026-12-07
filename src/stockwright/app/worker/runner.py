@@ -9,17 +9,14 @@ import socket
 import threading
 import time
 import uuid
-from datetime import timedelta
 from types import FrameType
 
-from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
 
 from stockwright.app.config import Settings
-from stockwright.app.db import Database, utcnow
-from stockwright.app.models import UserSession
-from stockwright.app.security.rate_limit import RateLimiter
+from stockwright.app.db import Database
 from stockwright.app.services.jobs import job_kind
+from stockwright.app.services.retention import run_retention
 from stockwright.app.worker import queue
 from stockwright.app.worker.executors import (
     Abandoned,
@@ -35,9 +32,8 @@ from stockwright.app.worker.registry import registered_kinds
 
 logger = logging.getLogger(__name__)
 
-# Buckets idle this long have refilled completely, and expired sessions are kept this long for forensics.
-_RATE_LIMIT_RETENTION_SECONDS = 86_400.0
-_SESSION_RETENTION = timedelta(days=30)
+# Upper bound of the worker loop's backoff while the database is unreachable.
+_MAX_DATABASE_RETRY_SECONDS = 30.0
 
 
 class _Heartbeat:
@@ -91,6 +87,7 @@ class Worker:
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
         self.stop_event = threading.Event()
         self._last_maintenance = 0.0
+        self._last_retention: float | None = None
 
     def request_stop(self) -> None:
         self.stop_event.set()
@@ -158,9 +155,28 @@ class Worker:
         )
         if reaped:
             logger.warning("re-queued stale jobs", extra={"job_ids": [str(j) for j in reaped]})
-        RateLimiter(self.database.engine).prune(_RATE_LIMIT_RETENTION_SECONDS)
-        with self.database.transaction() as db:
-            db.execute(delete(UserSession).where(UserSession.expires_at < utcnow() - _SESSION_RETENTION))
+        self.retention()
+
+    def retention(self, *, force: bool = False) -> None:
+        """Apply the retention policy (services/retention.py) once per ``RETENTION_INTERVAL_SECONDS``.
+
+        A failure is logged and retried at the next interval; it never stops the worker from processing jobs.
+        """
+        now = time.monotonic()
+        due = (
+            self._last_retention is None
+            or now - self._last_retention >= self.settings.retention_interval_seconds
+        )
+        if not (force or due):
+            return
+        self._last_retention = now
+        try:
+            report = run_retention(self.database, self.settings)
+        except Exception as exc:
+            # The class name only: database exception text can carry statement parameters.
+            logger.warning("retention run failed", extra={"error": type(exc).__name__})
+            return
+        logger.info("retention run", extra={"retention": report})
 
     def run_forever(self, *, install_signal_handlers: bool = True) -> None:
         if install_signal_handlers:
@@ -168,11 +184,30 @@ class Worker:
             signal.signal(signal.SIGINT, self._on_signal)
         logger.info("worker started", extra={"worker_id": self.worker_id, "kinds": registered_kinds()})
         maintenance_interval = self.settings.job_stale_seconds / 2
+        failures = 0
         while not self.stop_event.is_set():
-            if time.monotonic() - self._last_maintenance >= maintenance_interval:
-                self.maintenance()
-                self._last_maintenance = time.monotonic()
-            if not self.run_once():
+            try:
+                if time.monotonic() - self._last_maintenance >= maintenance_interval:
+                    self.maintenance()
+                    self._last_maintenance = time.monotonic()
+                claimed = self.run_once()
+            except SQLAlchemyError as exc:
+                # The database is unreachable (restart, failover, network): keep the process and retry with
+                # a capped exponential backoff. A job whose outcome could not be recorded stays `running`
+                # under this worker's id until the reaper re-queues it; handlers are idempotent.
+                failures += 1
+                delay = min(
+                    self.settings.worker_poll_interval_seconds * 2 ** min(failures, 6),
+                    _MAX_DATABASE_RETRY_SECONDS,
+                )
+                logger.warning(
+                    "database unavailable; worker retrying",
+                    extra={"error": type(exc).__name__, "failures": failures, "retry_in_seconds": delay},
+                )
+                self.stop_event.wait(delay)
+                continue
+            failures = 0
+            if not claimed:
                 self.stop_event.wait(self.settings.worker_poll_interval_seconds)
         logger.info("worker stopped", extra={"worker_id": self.worker_id})
 

@@ -6,8 +6,10 @@ normal outcome that keeps the API's answer independent of account existence.
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -17,13 +19,47 @@ from sqlalchemy.orm import Session
 from stockwright.app import email
 from stockwright.app.config import Settings
 from stockwright.app.email import EmailMessage
-from stockwright.app.models import OneTimeToken, Organization, TokenPurpose, User
+from stockwright.app.models import Membership, OneTimeToken, Organization, Role, TokenPurpose, User
 from stockwright.app.security.tokens import new_token, sha256
 from stockwright.app.services.auth import find_active_user
+from stockwright.app.worker.registry import PermanentJobError
+
+# Anything shaped like an e-mail address (SMTP replies and SQL parameters echo recipients).
+_ADDRESS = re.compile(r"[^\s@<>()\"',;]+@[^\s@<>()\"',;]+")
 
 
 class UnknownTemplateError(ValueError):
     pass
+
+
+class EmailJobError(Exception):
+    """A send_email failure whose message had recipient addresses removed (retried like any failure)."""
+
+
+class PermanentEmailJobError(PermanentJobError):
+    """A permanent send_email failure whose message had recipient addresses removed."""
+
+
+def redact_addresses(text: str) -> str:
+    return _ADDRESS.sub("[address]", text)
+
+
+@contextmanager
+def addresses_redacted_from_errors() -> Iterator[None]:
+    """Re-raise failures without recipient addresses, so job errors and logs never carry them.
+
+    The original exception is suppressed (``from None``) because tracebacks print the chained message too.
+    Retryability is preserved: permanent failures stay permanent.
+    """
+    try:
+        yield
+    except Exception as exc:
+        described = f"{type(exc).__name__}: {exc}"
+        redacted = redact_addresses(described)
+        if redacted == described:
+            raise
+        replacement = PermanentEmailJobError if isinstance(exc, PermanentJobError) else EmailJobError
+        raise replacement(redacted) from None
 
 
 def _issue_user_token(
@@ -148,6 +184,32 @@ def _security_notice(
     )
 
 
+def _model_rolled_back(
+    db: Session, settings: Settings, payload: dict[str, Any], now: datetime
+) -> EmailMessage | None:
+    """Automatic rollback notice (queued by services/cycles.py in the rollback's transaction). Sent only if
+    the recipient is still an active owner or admin of a live organisation."""
+    user = _active_user(db, payload["user_id"])
+    org = db.get(Organization, uuid.UUID(payload["org_id"]))
+    if user is None or org is None or org.deleted_at is not None:
+        return None
+    role = db.scalars(
+        select(Membership.role).where(Membership.org_id == org.id, Membership.user_id == user.id)
+    ).one_or_none()
+    if role not in (Role.OWNER.value, Role.ADMIN.value):
+        return None
+    link = email.app_link(settings, f"/orgs/{org.id}/models")
+    body = (
+        f"Stockwright rolled back the forecasting model of {org.name}.\n\n"
+        f"Live 80 % interval coverage over the last {int(payload['weeks'])} weeks was "
+        f"{float(payload['coverage']):.1%} ({int(payload['covered'])} of {int(payload['n'])} SKU-weeks); its "
+        f"upper confidence bound {float(payload['upper_bound']):.1%} is below the 80 % target. The previous "
+        "champion is forecasting again.\n\n"
+        f"Review the evidence: {link}\n"
+    )
+    return EmailMessage(to=user.email, subject=f"Model rolled back for {org.name}", body=body)
+
+
 _Composer = Callable[[Session, Settings, dict[str, Any], datetime], EmailMessage | None]
 _TEMPLATES: dict[str, _Composer] = {
     "verify_email": _verify_email,
@@ -156,6 +218,7 @@ _TEMPLATES: dict[str, _Composer] = {
     "account_exists": _account_exists,
     "invitation": _invite,
     "security_notice": _security_notice,
+    "model_rolled_back": _model_rolled_back,
 }
 
 

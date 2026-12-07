@@ -13,7 +13,7 @@ from stockwright.app.worker.registry import JobContext, PermanentJobError, regis
 
 def send_email(ctx: JobContext) -> dict[str, Any]:
     # Composition may mint a link token; it is committed only if the message was handed to the backend.
-    with ctx.database.transaction() as db:
+    with emails.addresses_redacted_from_errors(), ctx.database.transaction() as db:
         try:
             message = emails.compose(db, ctx.settings, ctx.payload, now=utcnow())
         except emails.UnknownTemplateError as exc:
