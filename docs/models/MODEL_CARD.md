@@ -18,7 +18,7 @@ what is known about its performance, and how it is monitored and rolled back.
 | Task | probabilistic forecast of weekly unit sales per SKU, horizons 1–8 weeks; then an order-up-to decision per SKU |
 | Output quantiles | 15 levels: 0.01, 0.025, 0.05, 0.1, 0.2, …, 0.9, 0.95, 0.975, 0.99 (`ml/constants.py`) |
 | Model ladder ([ADR-0004](../adr/0004-model-ladder.md)) | `naive`, `seasonal_naive` (lag 52), `moving_average` (8 weeks), `croston_sba`, `tsb`, `ets` (non-seasonal AutoETS), `lightgbm` (global quantile model per tenant, one booster per level), and optionally `chronos2` (zero-shot, when weights are configured; the offline experiments also run `chronos_bolt_small`) |
-| Calibration ([ADR-0005](../adr/0005-conformal-calibration-layer.md)) | split-conformal offsets per quantile level on residuals normalised by each SKU's scale (mean absolute one-step naive error) and rescaled per SKU, binned by Syntetos-Boylan class × horizon (`mondrian`), from residuals of the last 8 earlier origins whose targets were observed; small bins fall back to coarser ones. Point models get their whole distribution from this layer |
+| Calibration ([ADR-0005](../adr/0005-conformal-calibration-layer.md)) | split-conformal offsets per quantile level on residuals normalised by each SKU's scale (mean absolute one-step naive error, each step winsorised at 3x the SKU's median non-zero step) and rescaled per SKU, binned by Syntetos-Boylan class × horizon (`mondrian`), from residuals of the last 8 earlier origins whose targets were observed; small bins fall back to coarser ones. Point models get their whole distribution from this layer |
 | Decision layer | periodic review (R, S): S is a quantile of demand over the protection interval (review period + lead time), estimated by Monte Carlo from sample paths (Gaussian AR(1) copula across horizons) and a discretised-gamma lead time; whole units, MOQ, case packs and a budget cap (ARCHITECTURE §3.8) |
 | Training | per tenant only; never across tenants. Foundation models are not fine-tuned |
 | Artifacts | content-addressed, verified on load; only JSON, LightGBM text and Parquet ([ADR-0008](../adr/0008-safe-artifacts.md)) |
@@ -82,6 +82,28 @@ rare classes are calibrated with pooled residuals. Residuals are divided by each
 offsets are multiplied back by it, so a bin that mixes slow and fast sellers does not hand one the other's spread.
 Coverage is still marginal over the bin, not per SKU: backtest coverage and monitoring are pooled and do not
 report coverage per volume band.
+
+The scale is the SKU's mean absolute week-to-week change, with each change capped at 3 times its median non-zero
+change. Without the cap one wholesale-sized week counts twice in the mean and never leaves it, and since every
+offset is multiplied by the scale, a single historical spike multiplied that SKU's upper quantiles and its order
+quantity. [`experiments/studies/calibration_scale.py`](../../experiments/studies/calibration_scale.py) compares
+five scales on 60 synthetic lumpy SKUs whose true demand is known (moving-average forecasts, `mondrian`, 95 %
+service target); its raw output is
+[`calibration_scale.csv`](../../experiments/studies/results/calibration_scale.csv). Every scale kept pooled
+coverage near nominal (80 % quantile 0.810–0.825, 95 % 0.948–0.957, 99 % 0.987–0.990). The order-up-to level
+divided by its true value, with heavy-tailed sizes and a 50x spike in every sixth SKU:
+
+| Scale | Median | 90th percentile | Worst SKU |
+|---|---|---|---|
+| Unwinsorised mean change (the metric scale) | 1.55 | 3.35 | 11.55 |
+| Trailing 52 weeks, mean | 1.66 | 4.70 | 10.43 |
+| **Whole history, capped at 3x median (used)** | **1.40** | **2.45** | **4.87** |
+| Trailing 52 weeks, capped at 3x median | 1.55 | 3.58 | 5.16 |
+| Whole history, top 2 % trimmed | 1.33 | 2.51 | 5.31 |
+
+Even with the cap, these panels over-order: the median ratio is 1.1 to 1.4 across the study's scenarios. That
+conservative bias comes from pooling heterogeneous SKUs in one bin and from the multi-week aggregation, and it
+is not corrected; on real data it is measured by the decision replay, not assumed away.
 
 ## Promotion, monitoring and rollback
 
@@ -149,3 +171,6 @@ report coverage per volume band.
   13 and 3 weeks): `Settings.model_fields` defaults in `src/stockwright/app/config.py`, listed with
   `.venv/bin/python -c "from stockwright.app.config import Settings; [print(n, f.default) for n, f in Settings.model_fields.items()]"`.
 - Gate thresholds of 6 and 9 evaluation origins: `ml/gate.py` and ADR-0006.
+- Calibration-scale study table: `.venv/bin/python -m experiments.studies.calibration_scale
+  experiments/studies/results/calibration_scale.csv` (run 2026-12-07; the table is the `sigma = 1.6`,
+  `spike = True` rows, ratio columns `s_ratio_median`, `s_ratio_p90`, `s_ratio_max`).

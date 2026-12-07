@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from experiments.pipeline.calibration import load_selection, with_periods
+from experiments.pipeline.calibration import load_selection, selection_rows, with_periods
 from experiments.pipeline.config import SCORED_PERIODS, ExperimentConfig
 from experiments.pipeline.forecasts import expected_units
 from experiments.pipeline.runctx import RunContext, RunError, json_safe, read_json, write_json, write_parquet
@@ -87,16 +87,17 @@ def origin_horizon(frame: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
 def choose_champions(
     metrics: pd.DataFrame, selected: str, ladder: list[str], tenants: list[str]
 ) -> dict[str, Any]:
-    """Lowest development SQL under the selected variant: pooled and per tenant (ladder models only)."""
+    """Lowest SQL on the selection rows (``calibration.selection_rows``, summarised with ``period`` set to
+    ``selection``) under the selected variant: pooled and per tenant (ladder models only)."""
     dev = metrics.loc[
-        (metrics["period"] == "development")
+        (metrics["period"] == "selection")
         & (metrics["variant"] == selected)
         & (metrics["metric"] == "sql")
         & metrics["model"].isin(ladder)
     ]
     overall = dev.loc[dev["by"] == "overall"].set_index("model")["value"].dropna()
     if overall.empty:
-        raise RunError("no ladder model has development SQL; cannot choose a champion")
+        raise RunError("no ladder model has selection-window SQL; cannot choose a champion")
     # Only models with forecasts for every tenant can be the pooled champion.
     per_tenant_rows = dev.loc[dev["by"] == "tenant"]
     complete = per_tenant_rows.groupby("model")["group"].nunique()
@@ -109,15 +110,15 @@ def choose_champions(
     for tenant in tenants:
         values = per_tenant_rows.loc[per_tenant_rows["group"] == tenant].set_index("model")["value"].dropna()
         if values.empty:
-            raise RunError(f"no development SQL for tenant {tenant}")
+            raise RunError(f"no selection-window SQL for tenant {tenant}")
         by_tenant[tenant] = str(values.sort_values(kind="stable").index[0])
         table[tenant] = {str(k): float(v) for k, v in values.items()}
     return {
         "selected_variant": selected,
         "pooled_champion": pooled,
         "tenant_champions": by_tenant,
-        "development_sql_pooled": {str(k): float(v) for k, v in overall.items()},
-        "development_sql_by_tenant": table,
+        "selection_sql_pooled": {str(k): float(v) for k, v in overall.items()},
+        "selection_sql_by_tenant": table,
     }
 
 
@@ -176,6 +177,42 @@ def skill_and_win_rate(table: pd.DataFrame, baseline: str, clip: tuple[float, fl
     return pd.DataFrame(rows)
 
 
+def _score_models(ctx: RunContext, labels: list[str]) -> tuple[dict[str, pd.DataFrame], list[str]]:
+    """Score every model's calibrated frames: period metrics, selection-window metrics, per-SKU, per-origin
+    and per-horizon tables. Returns the tables and the labels that had forecasts."""
+    parts: dict[str, list[pd.DataFrame]] = {
+        "metrics": [],
+        "selection": [],
+        "per_sku": [],
+        "loss_by_origin": [],
+        "origin_horizon": [],
+    }
+    present: list[str] = []
+    for label in labels:
+        frame = load_model_frames(ctx, label)
+        if frame.empty:
+            continue
+        present.append(label)
+        frame = frame.loc[frame["period"].isin(SCORED_PERIODS)].reset_index(drop=True)
+        rows = row_metrics(frame)
+        for period in SCORED_PERIODS:
+            part = frame.loc[frame["period"] == period].drop(columns="period")
+            if not part.empty:
+                parts["metrics"].append(summarise(part, LEVELS).assign(period=period))
+        chosen_from = selection_rows(frame, ctx.config).drop(columns="period")
+        if not chosen_from.empty:
+            parts["selection"].append(summarise(chosen_from, LEVELS).assign(period="selection"))
+        parts["per_sku"].append(per_sku_table(frame, rows))
+        parts["loss_by_origin"].append(loss_by_origin(frame, rows))
+        parts["origin_horizon"].append(origin_horizon(frame, rows))
+        print(f"scoring: {label} ({len(frame)} scored rows)")
+    if not present:
+        raise RunError("no calibrated forecasts to score")
+    if not parts["selection"]:
+        raise RunError("no development forecasts before the first confirmation origin to choose from")
+    return {name: pd.concat(pieces, ignore_index=True) for name, pieces in parts.items()}, present
+
+
 def run_scoring(ctx: RunContext, *, force: bool = False) -> None:
     config = ctx.config
     ctx.require("calibration")
@@ -188,39 +225,23 @@ def run_scoring(ctx: RunContext, *, force: bool = False) -> None:
     tenants = list(config.tenancy.tenants)
     with ctx.stage("scoring") as record:
         out = ctx.stage_dir("scoring")
-        metrics_parts, per_sku_parts, loss_parts, oh_parts = [], [], [], []
-        present: list[str] = []
-        for label in labels:
-            frame = load_model_frames(ctx, label)
-            if frame.empty:
-                continue
-            present.append(label)
-            frame = frame.loc[frame["period"].isin(SCORED_PERIODS)].reset_index(drop=True)
-            rows = row_metrics(frame)
-            for period in SCORED_PERIODS:
-                part = frame.loc[frame["period"] == period].drop(columns="period")
-                if not part.empty:
-                    metrics_parts.append(summarise(part, LEVELS).assign(period=period))
-            per_sku_parts.append(per_sku_table(frame, rows))
-            loss_parts.append(loss_by_origin(frame, rows))
-            oh_parts.append(origin_horizon(frame, rows))
-            print(f"scoring: {label} ({len(frame)} scored rows)")
-        if not present:
-            raise RunError("no calibrated forecasts to score")
-        metrics = pd.concat(metrics_parts, ignore_index=True)
-        per_sku = pd.concat(per_sku_parts, ignore_index=True)
-        losses = pd.concat(loss_parts, ignore_index=True)
-        oh = pd.concat(oh_parts, ignore_index=True)
+        tables, present = _score_models(ctx, labels)
+        metrics, selection_metrics = tables["metrics"], tables["selection"]
+        per_sku, losses, oh = tables["per_sku"], tables["loss_by_origin"], tables["origin_horizon"]
         for name, table in (
             ("metrics", metrics),
             ("per_sku", per_sku),
             ("loss_by_origin", losses),
             ("origin_horizon", oh),
+            ("selection_metrics", selection_metrics),
         ):
             write_parquet(out / f"{name}.parquet", table)
             ctx.add_output(record, out / f"{name}.parquet")
 
-        champions = choose_champions(metrics, selected, [m for m in ladder if m in present], tenants)
+        champions = choose_champions(
+            selection_metrics, selected, [m for m in ladder if m in present], tenants
+        )
+        champions["selection_cutoff"] = config.calendar.selection_cutoff.date().isoformat()
         if config.champion_scope == "pooled":
             champions["tenant_champions"] = dict.fromkeys(tenants, champions["pooled_champion"])
         champions["champion_scope"] = config.champion_scope

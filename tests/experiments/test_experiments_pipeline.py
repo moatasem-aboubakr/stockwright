@@ -80,10 +80,32 @@ def test_development_and_confirmation_are_kept_apart(smoke_run: Path) -> None:
     per_sku = pd.read_parquet(smoke_run / "scoring" / "per_sku.parquet")
     assert "warmup" not in set(per_sku["period"])
     champions = _json(smoke_run / "scoring" / "champions.json")
-    # The champion is the lowest development SQL among ladder models; the gate arm is never a candidate.
-    dev = champions["development_sql_pooled"]
-    assert "lightgbm_seed2" not in dev
-    assert champions["pooled_champion"] == min(dev, key=dev.get)
+    # The champion is the lowest selection-window SQL among ladder models; the gate arm is never a candidate.
+    chosen_from = champions["selection_sql_pooled"]
+    assert "lightgbm_seed2" not in chosen_from
+    assert champions["pooled_champion"] == min(chosen_from, key=chosen_from.get)
+
+
+def test_choices_never_see_an_actual_that_the_confirmation_window_scores(smoke_run: Path) -> None:
+    """Variant and champion are chosen on development rows whose target week is at or before the first
+    confirmation origin; confirmation origins score only later weeks."""
+    champions = _json(smoke_run / "scoring" / "champions.json")
+    selection = _json(smoke_run / "calibration" / "selection.json")
+    cutoff = pd.Timestamp(champions["selection_cutoff"])
+    assert pd.Timestamp(selection["selection_cutoff"]) == cutoff
+    metrics = pd.read_parquet(smoke_run / "scoring" / "metrics.parquet")
+    assert "selection" not in set(metrics["period"])  # reported periods stay development/confirmation
+    per_sku = pd.read_parquet(smoke_run / "scoring" / "per_sku.parquet")
+    assert not per_sku.empty
+    frames = [
+        pd.read_parquet(path)
+        for path in sorted((smoke_run / "calibration" / "calibrated").glob("*/*.parquet"))
+    ]
+    scored = pd.concat(frames, ignore_index=True)
+    confirmation_origins = sorted(scored["origin"].unique())[-2:]  # smoke: 2 confirmation origins
+    assert pd.Timestamp(confirmation_origins[0]) == cutoff
+    confirmation_targets = scored.loc[scored["origin"].isin(confirmation_origins), "week"]
+    assert (confirmation_targets > cutoff).all()
 
 
 def test_hypothesis_documents(smoke_run: Path) -> None:

@@ -19,8 +19,11 @@ Weekly cycle: in a fresh child process (so its peak RSS is its own), for the lar
 origin: refit the champion, forecast, calibrate on the stored residual window, sample paths, compute S and
 propose orders. Wall time per step and the child's peak RSS are recorded with the host and its load.
 
-Automatic rollback within 60 s of a coverage breach is a property of the product's job worker and is measured
-by the platform test-suite, not by this offline pipeline.
+H5's third part, automatic rollback within 60 s of a coverage breach, is not evaluated here or anywhere else
+in the project. The product detects a breach only inside a weekly-cycle job and rolls back in the same
+transaction, so the delay from a breach to its rollback is set by when the next cycle runs; the product tests
+check that a breach rolls the champion back and queues the notices, not how long that takes
+(PREREGISTRATION D18).
 """
 
 from __future__ import annotations
@@ -50,7 +53,7 @@ from experiments.pipeline.runctx import (
 )
 from experiments.pipeline.scoring import load_scoring
 from stockwright.ml.backtest import calibration_window
-from stockwright.ml.calibration import Calibrator
+from stockwright.ml.calibration import CAL_SCALE_COLUMN, Calibrator
 from stockwright.ml.constants import LEVELS, level_cols, week_floor
 from stockwright.ml.data.contracts import IngestReference, validate_order_lines
 from stockwright.ml.decision import CostParameters, LeadTime, order_up_to, propose_orders
@@ -251,9 +254,9 @@ def weekly_cycle(run_root: Path, tenant: str, model_label: str) -> dict[str, Any
     t = tick("fit", t)
     forecast = model.predict(history, origin, config.calendar.horizon, LEVELS)
     t = tick("predict", t)
-    classes_frame = raw.loc[raw["origin"] == origin, ["sku", "cls", "scale"]].drop_duplicates("sku")
+    classes_frame = raw.loc[raw["origin"] == origin, ["sku", "cls", CAL_SCALE_COLUMN]].drop_duplicates("sku")
     classes = dict(zip(classes_frame["sku"], classes_frame["cls"], strict=True))
-    scales = dict(zip(classes_frame["sku"], classes_frame["scale"], strict=True))
+    scales = dict(zip(classes_frame["sku"], classes_frame[CAL_SCALE_COLUMN], strict=True))
     residuals = calibration_window(raw, origin, config.calendar.origins, config.backtest.calibration_window)
     calibrator = Calibrator(
         selection["selected_variant"], LEVELS, config.backtest.min_bin_size, config.backtest.tracking_step
@@ -344,12 +347,12 @@ def cycle_model(config: ExperimentConfig, champions: dict[str, Any], tenant: str
     """The tenant's champion, or its best non-foundation model when the champion needs foundation weights.
 
     The analysis process has no GPU and no foundation-model weights, so a foundation champion is replaced by
-    the next model in the tenant's development-SQL ranking and the substitution is recorded.
+    the next model in the tenant's selection-SQL ranking and the substitution is recorded.
     """
     champion = str(champions["tenant_champions"][tenant])
     if not config.model(champion).tsfm:
         return champion, None
-    ranking = champions["development_sql_by_tenant"][tenant]
+    ranking = champions["selection_sql_by_tenant"][tenant]
     for label in sorted(ranking, key=lambda m: ranking[m]):
         if not config.model(label).tsfm:
             return label, f"champion {champion} needs foundation weights; timed with {label} instead"
@@ -379,7 +382,10 @@ def run_ops(ctx: RunContext, *, force: bool = False) -> None:
             "weekly_cycle": cycle,
             "rollback": {
                 "status": "not_evaluated_here",
-                "reason": "rollback latency is a job-worker property measured by the platform test-suite",
+                "reason": (
+                    "not measured: a breach is detected only inside a weekly-cycle job, so its delay is set "
+                    "by the cycle schedule; product tests check that rollback happens, not its latency"
+                ),
             },
             "pass_ingest": faults["pass"],
         }
@@ -389,9 +395,10 @@ def run_ops(ctx: RunContext, *, force: bool = False) -> None:
                 kind="missing_output",
                 section="8 (H5)",
                 description=(
-                    "The offline pipeline measures the ingest-fault and weekly-cycle parts of H5; "
-                    "the 60-second "
-                    "rollback after a coverage breach is measured on the product's job worker."
+                    "The offline pipeline measures the ingest-fault and weekly-cycle parts of H5. The "
+                    "60-second rollback after a coverage breach is not measured anywhere: breaches are "
+                    "detected only inside weekly-cycle jobs, so the delay depends on the cycle schedule "
+                    "(PREREGISTRATION D18)."
                 ),
             )
         )

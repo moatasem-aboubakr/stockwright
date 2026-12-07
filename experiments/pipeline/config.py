@@ -190,6 +190,16 @@ class CalendarConfig:
     def origins_in(self, *periods: Period) -> tuple[pd.Timestamp, ...]:
         return tuple(o for k, o in enumerate(self.origins) if self.period_of(k) in periods)
 
+    @property
+    def selection_cutoff(self) -> pd.Timestamp:
+        """Last target week any choice (calibration variant, champion) may see: the first confirmation origin,
+        so no choice sees an actual that the confirmation window scores. Without a confirmation window it is
+        the last target week of the run."""
+        confirmation = self.origins_in("confirmation")
+        if confirmation:
+            return confirmation[0]
+        return self.origins[-1] + pd.Timedelta(weeks=self.horizon)
+
     def period_frame(self) -> pd.DataFrame:
         """``origin`` -> ``period`` lookup table."""
         return pd.DataFrame(

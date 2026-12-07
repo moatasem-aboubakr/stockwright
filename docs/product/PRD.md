@@ -107,7 +107,9 @@ coverage drifts.
   inventory, or honestly shows none.
 - **ML.** Post-calibration coverage within ±3 pp of nominal; the best model beats seasonal naive on scaled quantile
   loss. Both are pre-registered in [`PREREGISTRATION.md`](../experiments/PREREGISTRATION.md).
-- **Operations.** 100 % of injected data faults are caught at ingest; rollback completes within 60 s of a breach.
+- **Operations.** 100 % of injected data faults are caught at ingest; a coverage breach is rolled back by the
+  weekly cycle that detects it (target: within 60 s of detection). Breaches are only detected in weekly cycles,
+  and rollback latency has not been measured yet.
 
 ## Acceptance criteria (release gates)
 

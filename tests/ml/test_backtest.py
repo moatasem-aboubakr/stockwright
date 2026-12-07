@@ -238,7 +238,14 @@ def test_end_to_end_backtest_on_a_small_panel(
     models = {"seasonal_naive", "croston_sba", "ets", "lgbm_small"}
     assert result.unavailable == {}
     assert set(result.raw["model"]) == models
-    assert list(result.raw.columns) == [*FORECAST_KEY_COLUMNS, *level_cols(LEVELS), "y", "cls", "scale"]
+    assert list(result.raw.columns) == [
+        *FORECAST_KEY_COLUMNS,
+        *level_cols(LEVELS),
+        "y",
+        "cls",
+        "scale",
+        "cal_scale",
+    ]
     skus_at = {o: demand.loc[demand["week"] == o, "sku"].nunique() for o in origins}
     assert len(result.raw) == len(models) * config.horizon * sum(skus_at.values())
     Q = quantile_matrix(result.raw)

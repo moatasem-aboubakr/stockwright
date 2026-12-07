@@ -433,3 +433,78 @@ configuration was fixed.
 - *Expected impact:* ρ is pulled towards 0 for intermittent SKUs. Where the true ρ is positive this narrows the
   multi-week protection-demand distributions and lowers order-up-to levels at high service targets, which
   feeds the decision replay and H1. The effect is small for smooth SKUs with many positive weeks.
+
+### 2026-12-07: robust calibration scale, selection window and configuration clarifications (before the full runs)
+
+No full run had completed. A local full run started earlier the same day was stopped during its forecast stage,
+before any calibration, scoring or analysis, and its outputs were discarded: the library was changed while it
+ran, so its stage records could not be tied to one code version. The entries below were written before the
+full run that the results report.
+
+**D14. Winsorised normalising scale for conformal residuals (§6); refines D12.**
+
+- *Frozen text:* per-level split conformal offsets (see D12 for the normalisation itself).
+- *Implemented (`ml.calibration.normalising_scale`, the `cal_scale` column of a Scored frame):* residuals are
+  divided by the mean absolute one-step naive error over the weeks up to the origin, with each step winsorised at
+  3 times the median of the SKU's non-zero steps. D12 used the unwinsorised §5 metric scale; the scaled metrics
+  still use it, unchanged.
+- *Reason:* every calibrated offset of a SKU is multiplied by its scale. One wholesale-sized week enters the
+  unwinsorised mean twice and never leaves it, so a single historical spike multiplied that SKU's upper
+  quantiles and order-up-to level. `experiments/studies/calibration_scale.py` (results in
+  `experiments/studies/results/calibration_scale.csv`) compares five scales on synthetic lumpy SKUs with known
+  demand. Every scale kept pooled backtest coverage near nominal (80 % quantile: 0.810 to 0.825; 95 %: 0.948 to
+0.957; 99 %: 0.987 to 0.990). With log-normal
+  sizes (sigma 1.6) and one 50x spike in every sixth SKU, the ratio of the order-up-to level to its true value
+  had median 1.55, 90th percentile 3.35 and maximum 11.55 under the unwinsorised scale, against 1.40, 2.45 and
+  4.87 under the winsorised one; trailing 52-week windows were worse than the whole history, and trimming the top
+  2 % of steps under-ordered more at the low end (10th percentile 0.70 against 0.81).
+- *Expected impact:* lowers the calibrated upper quantiles and order-up-to levels of SKUs with isolated large
+  weeks; changes H1, H2, the variant choice and the decision replay. Conservative over-ordering remains on these
+  synthetic panels (median ratio about 1.1 to 1.4), so it is not an unbiased per-SKU estimate.
+
+**D15. Choices use only target weeks before the confirmation window (§3).**
+
+- *Frozen text:* development origins 9–20 are used for every choice; confirmation origins 21–24 are "touched
+  once, after all choices are fixed".
+- *Implemented:* the calibration variant (§6) and the champions are chosen on development rows whose target week
+  is at or before the first confirmation origin, 2011-09-12 (`experiments.pipeline.calibration.selection_rows`,
+  `CalendarConfig.selection_cutoff`). Development-period metrics are still reported over all development rows.
+- *Reason:* development origins forecast 8 weeks ahead, so the last ones score target weeks up to 2011-10-31,
+  which includes 7 of the 11 target weeks that the confirmation origins score. Choosing on those rows would let
+  the choices see confirmation actuals, which the frozen text rules out. The in-app backtest applies the same rule
+  (`services/backtests.selection_rows`).
+- *Expected impact:* the choices rest on fewer rows from the last development origins (origin 20 contributes only
+  its first week), so they are noisier but no longer optimistic for H2 and H3 in the confirmation window.
+
+**D16. LightGBM uses 4 threads (§4.1); supersedes D4 item 10.**
+
+- *Frozen text (D4 item 10):* `seed = 20261207`, `deterministic = true`, `num_threads = 1`.
+- *Implemented:* `experiments/config/full.json` sets `num_threads = 4` for both LightGBM arms; seed and
+  `deterministic` are unchanged.
+- *Reason:* running time. LightGBM's deterministic mode gives identical models for the same data, parameters and
+  thread count; results are reproducible with 4 threads, not across thread counts.
+- *Expected impact:* none on the method. Forecasts can differ in the last digits from a single-threaded fit.
+
+**D17. Clarifications of choices the frozen text leaves open (also listed in every run manifest).**
+
+- *A/A arms (§8, H4):* the second, equally good arm is LightGBM refit with seed 20261208; arms are swapped per
+  SKU at random in each replay. Losses are per-origin SKU SQL averaged over horizons under the selected variant.
+- *Champion (§3, §8):* the ladder model with the lowest mean SQL on the D15 rows under the selected variant,
+  per tenant for the decision replay and H2; H3's "best model" is the champion pooled over tenants.
+- *Variant pooling (§6):* one variant for all models and tenants, by the equal-weight average over ladder models
+  of mean |coverage − nominal| over the four intervals; ties by the same average of SQL.
+- *Unit cost window (§2.3):* "median unit price before the first origin" is the median line unit price over
+  order lines in weeks up to and including the first origin week.
+- *Added analyses (§9):* Diebold-Mariano tests with the Harvey-Leybourne-Newbold correction per horizon, and a
+  lineage replay of the gate that applies looks k = 1, 2, … on growing windows and reports the share of replays
+  promoted at any look. Both are supplementary and reported separately for development and confirmation.
+
+**D18. H5 rollback latency is not evaluated (§8, H5).**
+
+- *Frozen text:* H5 includes "automatic rollback completes within 60 seconds of a coverage breach".
+- *Implemented:* nothing measures this latency. The product evaluates the breach rule only inside a weekly-cycle
+  job (`services/cycles.py`) and rolls back in the same transaction, so the delay from a breach to its rollback
+  is set by when the next cycle runs, not by the worker. The product tests check that a breach rolls the
+  champion back and queues the notices; the offline `ops` stage records the part as `not_evaluated_here`.
+- *Reason:* an earlier draft of the pipeline said the platform test-suite measured it; it did not.
+- *Expected impact:* H5 is reported on its ingest-fault and weekly-cycle parts only.

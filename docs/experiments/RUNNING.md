@@ -146,8 +146,11 @@ and load average of the Kaggle host.
 
 ## Not covered here
 
-- **Rollback.** The H5 claim that rollback completes within 60 s of a coverage breach concerns the product's job
-  worker and is tested there; the `ops` stage records it as `not_evaluated_here`.
+- **Rollback latency.** H5's claim that rollback completes within 60 s of a coverage breach is not measured,
+  here or in the product tests. The product detects a breach only inside a weekly-cycle job and rolls back in
+  the same transaction, so the delay is set by the cycle schedule. The product tests check that a breach rolls
+  the champion back and queues the notices, not the latency. The `ops` stage records the part as
+  `not_evaluated_here` with the deviation `h5_rollback_out_of_scope` (PREREGISTRATION D18).
 - **Timeouts.** A kernel that times out leaves its completed units in `/kaggle/working`. A re-pushed kernel
   starts from an empty working directory, so resuming across kernel versions needs the earlier output attached
   as a source.

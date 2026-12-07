@@ -9,8 +9,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from stockwright.ml.calibration import Calibrator, calibration_scale, conformal_offsets, conformal_ranks
+from stockwright.ml.calibration import (
+    CAL_SCALE_COLUMN,
+    WINSOR_MULTIPLE,
+    Calibrator,
+    calibration_scale,
+    conformal_offsets,
+    conformal_ranks,
+    normalising_scale,
+)
 from stockwright.ml.constants import INTERVALS, LEVELS, level_col, level_cols, quantile_matrix
+from stockwright.ml.metrics import metric_scale
 
 
 def _frame(
@@ -34,7 +43,7 @@ def _frame(
             "week": week if week is not None else pd.Timestamp("2011-01-10"),
             "model": "m",
             "cls": np.broadcast_to(np.asarray(cls, dtype=object), n),
-            "scale": np.broadcast_to(np.asarray(scale, dtype=np.float64), n),
+            CAL_SCALE_COLUMN: np.broadcast_to(np.asarray(scale, dtype=np.float64), n),
         }
     )
     for q in levels:
@@ -57,7 +66,7 @@ def _classes(frame: pd.DataFrame) -> dict[str, str]:
 
 
 def _scales(frame: pd.DataFrame) -> dict[str, float]:
-    return dict(zip(frame["sku"], frame["scale"], strict=False))
+    return dict(zip(frame["sku"], frame[CAL_SCALE_COLUMN], strict=False))
 
 
 # --------------------------------------------------------------------------------------------- ranks
@@ -179,6 +188,60 @@ def test_offsets_scale_with_each_skus_volume_so_a_pooled_bin_covers_both() -> No
     assert low_q99.max() < 25.0
 
 
+def _weekly(series: dict[str, list[float]], start: str = "2010-01-04") -> pd.DataFrame:
+    rows = [
+        (sku, pd.Timestamp(start) + pd.Timedelta(weeks=t), float(y), 1.0, False)
+        for sku, values in series.items()
+        for t, y in enumerate(values)
+    ]
+    return pd.DataFrame(rows, columns=["sku", "week", "y", "price", "closed"])
+
+
+def test_normalising_scale_winsorises_steps_at_a_multiple_of_the_median_non_zero_step() -> None:
+    # Steps |diff y|: 2, 2, 4, 4, 0, 100, 100 (sum 212). Non-zero median 4, so the cap is 12 and the scale is
+    # mean(2, 2, 4, 4, 0, 12, 12) = 36/7.
+    demand = _weekly({"A": [10, 12, 10, 14, 10, 10, 110, 10]})
+    scale = normalising_scale(demand, pd.Timestamp("2011-01-03"))
+    assert WINSOR_MULTIPLE == 3.0
+    assert scale.name == CAL_SCALE_COLUMN
+    assert scale["A"] == pytest.approx(36 / 7)
+    assert metric_scale(demand, pd.Timestamp("2011-01-03"))["A"] == pytest.approx(212 / 7)  # unwinsorised
+
+
+def test_normalising_scale_has_every_sku_and_nan_where_undefined_and_ignores_later_weeks() -> None:
+    demand = _weekly({"one_week": [5], "constant": [3, 3, 3, 3], "later": [0, 1, 0, 1, 500]})
+    cutoff = pd.Timestamp("2010-01-25")  # the fifth week (index 4) of "later" is after the cutoff
+    scale = normalising_scale(demand, cutoff)
+    assert list(scale.index) == ["constant", "later", "one_week"]
+    assert np.isnan(scale["one_week"])
+    assert np.isnan(scale["constant"])
+    assert scale["later"] == pytest.approx(1.0)
+    assert list(calibration_scale(scale.to_numpy())) == [1.0, 1.0, 1.0]
+
+
+def test_one_historical_spike_does_not_multiply_a_skus_calibrated_offsets() -> None:
+    """Calibrated offsets are c * s, so the spiked SKU's upper quantiles scale with s_spiked / s_clean."""
+    rng = np.random.default_rng(3)
+    hits = rng.random(104) < 0.3
+    clean = np.where(hits, rng.integers(5, 40, 104), 0).astype(float)
+    spiked = clean.copy()
+    spiked[20] = 2_000.0  # one wholesale-sized week, about 100x the typical order
+    demand = _weekly({"clean": list(clean), "spiked": list(spiked)})
+    cutoff = demand["week"].max()
+    robust = normalising_scale(demand, cutoff)
+    naive = metric_scale(demand, cutoff)
+    assert naive["spiked"] / naive["clean"] > 3.0  # what the old scale did to this SKU's offsets
+    assert robust["spiked"] / robust["clean"] < 1.25
+
+
+def test_calibrators_of_the_unreleased_format_2_are_refused() -> None:
+    stored = Calibrator("global", levels=(0.1, 0.9)).fit(
+        _frame(np.zeros(9), np.arange(9.0), levels=(0.1, 0.9))
+    ).to_dict() | {"format": 2}
+    with pytest.raises(ValueError, match="unsupported calibrator format 2"):
+        Calibrator.from_dict(stored)
+
+
 def test_calibration_scale_treats_missing_or_zero_scale_as_one_unit() -> None:
     assert list(calibration_scale([2.5, np.nan, 0.0, -1.0, np.inf])) == [2.5, 1.0, 1.0, 1.0, 1.0]
 
@@ -187,7 +250,7 @@ def test_legacy_format_1_offsets_stay_in_demand_units() -> None:
     """Calibrators stored before normalisation (format 1) keep their meaning: no scale needed or applied."""
     calibration = _frame(np.zeros(99), np.arange(-49.0, 50.0), levels=(0.1, 0.9), scale=10.0)
     current = Calibrator("global", levels=(0.1, 0.9)).fit(calibration).to_dict()
-    assert current["format"] == 2
+    assert current["format"] == 3
     assert current["normalise"] is True
     assert current["global"]["offsets"] == [-4.0, 4.0]  # residuals divided by the scale 10
     legacy = {key: value for key, value in current.items() if key != "normalise"}
@@ -310,10 +373,10 @@ def test_apply_and_fit_fail_loudly_on_bad_inputs() -> None:
         fitted.apply(test, {}, _scales(test))
     with pytest.raises(ValueError, match="needs the SKUs' scales"):
         fitted.apply(test, _classes(test))
-    with pytest.raises(ValueError, match="no scale"):
+    with pytest.raises(ValueError, match="no normalising scale"):
         fitted.apply(test, _classes(test), {})
     with pytest.raises(ValueError, match="lacks columns"):
-        Calibrator("global").fit(_frame(np.zeros(3), np.zeros(3)).drop(columns="scale"))
+        Calibrator("global").fit(_frame(np.zeros(3), np.zeros(3)).drop(columns=CAL_SCALE_COLUMN))
     with pytest.raises(ValueError, match="unknown calibration variant"):
         Calibrator("conformal")  # type: ignore[arg-type]
 
@@ -344,7 +407,7 @@ def test_json_round_trip_preserves_calibrated_forecasts(variant: str) -> None:
 def test_from_dict_rejects_malformed_documents() -> None:
     good = Calibrator("mondrian", min_bin_size=1).fit(_frame(np.zeros(3), np.ones(3))).to_dict()
     with pytest.raises(ValueError, match="format"):
-        Calibrator.from_dict({**good, "format": 3})
+        Calibrator.from_dict({**good, "format": 4})
     with pytest.raises(ValueError, match="normalise"):
         Calibrator.from_dict({**good, "normalise": "yes"})
     with pytest.raises(ValueError, match="malformed"):

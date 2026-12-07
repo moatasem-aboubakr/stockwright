@@ -33,10 +33,9 @@ from stockwright.app.services.members import lock_org
 from stockwright.app.services.panel import load_demand
 from stockwright.app.storage import org_root
 from stockwright.ml.artifacts import ArtifactError, ArtifactStore
-from stockwright.ml.calibration import Calibrator
+from stockwright.ml.calibration import Calibrator, normalising_scale
 from stockwright.ml.constants import HORIZON, LEVELS, quantile_matrix
 from stockwright.ml.data.classify import classify
-from stockwright.ml.metrics import metric_scale
 from stockwright.ml.models import load_model
 
 HISTORY_WEEKS: Final[int] = 52
@@ -113,7 +112,7 @@ def compute_forecast(
         raise ForecastFailedError("the demand panel ends before the champion's training cutoff")
     forecast = model.predict(demand, origin, HORIZON, LEVELS)
     classes = {str(k): str(v) for k, v in classify(demand, origin).items()}
-    scales = {str(k): float(v) for k, v in metric_scale(demand, origin).items()}
+    scales = {str(k): float(v) for k, v in normalising_scale(demand, origin).items()}
     calibrator = Calibrator.from_dict(champion.calibration)
     return calibrator.apply(forecast, classes, scales)
 

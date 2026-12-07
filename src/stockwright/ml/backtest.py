@@ -28,7 +28,7 @@ from typing import Any
 
 import pandas as pd
 
-from stockwright.ml.calibration import VARIANTS, Calibrator, Variant
+from stockwright.ml.calibration import CAL_SCALE_COLUMN, VARIANTS, Calibrator, Variant, normalising_scale
 from stockwright.ml.constants import FORECAST_KEY_COLUMNS, HORIZON, LEVELS, SEED, level_cols
 from stockwright.ml.data.classify import classify
 from stockwright.ml.features import require_dense_panel
@@ -117,7 +117,7 @@ def calibration_window(
 
 
 def _scored_columns(levels: tuple[float, ...]) -> list[str]:
-    return [*FORECAST_KEY_COLUMNS, *level_cols(levels), "y", "cls", "scale"]
+    return [*FORECAST_KEY_COLUMNS, *level_cols(levels), "y", "cls", "scale", CAL_SCALE_COLUMN]
 
 
 def _run_model(
@@ -154,15 +154,17 @@ def _score(
 
 
 def _origin_context(demand: pd.DataFrame, origins: tuple[pd.Timestamp, ...]) -> pd.DataFrame:
-    """Class and metric scale of every SKU at every origin, from data at or before the origin."""
+    """Class, metric scale and calibration scale of every SKU at every origin, from data at or before the
+    origin (``scale`` scales the metrics; ``cal_scale`` normalises conformal residuals)."""
     pieces = []
     for origin in origins:
-        piece = pd.concat([classify(demand, origin), metric_scale(demand, origin)], axis=1).reset_index()
+        parts = [classify(demand, origin), metric_scale(demand, origin), normalising_scale(demand, origin)]
+        piece = pd.concat(parts, axis=1).reset_index()
         piece["origin"] = origin
         pieces.append(piece)
     context = pd.concat(pieces, ignore_index=True)
     context["origin"] = context["origin"].astype("datetime64[ns]")
-    return context.loc[:, ["origin", "sku", "cls", "scale"]]
+    return context.loc[:, ["origin", "sku", "cls", "scale", CAL_SCALE_COLUMN]]
 
 
 def _calibrate(raw: pd.DataFrame, variant: Variant, config: BacktestConfig) -> pd.DataFrame:
@@ -181,7 +183,7 @@ def _calibrate(raw: pd.DataFrame, variant: Variant, config: BacktestConfig) -> p
             residuals
         )
         classes = dict(zip(current["sku"], current["cls"], strict=True))
-        scales = dict(zip(current["sku"], current["scale"], strict=True))
+        scales = dict(zip(current["sku"], current[CAL_SCALE_COLUMN], strict=True))
         pieces.append(calibrator.apply(current, classes, scales).assign(variant=variant))
     if not pieces:
         return pd.DataFrame(columns=[*_scored_columns(config.levels), "variant"])

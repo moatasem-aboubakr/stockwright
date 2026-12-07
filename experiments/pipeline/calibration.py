@@ -20,7 +20,7 @@ from experiments.pipeline.deviations import Deviation
 from experiments.pipeline.forecasts import collect_units
 from experiments.pipeline.runctx import RunContext, RunError, json_safe, read_json, write_json, write_parquet
 from stockwright.ml.backtest import calibration_window
-from stockwright.ml.calibration import Calibrator, Variant
+from stockwright.ml.calibration import CAL_SCALE_COLUMN, Calibrator, Variant
 from stockwright.ml.constants import INTERVALS, LEVELS
 from stockwright.ml.metrics import summarise
 
@@ -43,7 +43,7 @@ def calibrate_unit(raw: pd.DataFrame, config: ExperimentConfig) -> pd.DataFrame:
                 continue
             calibrator = Calibrator(variant, LEVELS, bt.min_bin_size, bt.tracking_step).fit(residuals)
             classes = dict(zip(current["sku"], current["cls"], strict=True))
-            scales = dict(zip(current["sku"], current["scale"], strict=True))
+            scales = dict(zip(current["sku"], current[CAL_SCALE_COLUMN], strict=True))
             pieces.append(calibrator.apply(current, classes, scales).assign(variant=variant))
     return pd.concat(pieces, ignore_index=True)
 
@@ -107,7 +107,8 @@ def run_calibration(ctx: RunContext, *, force: bool = False) -> None:
         selection: dict[str, Any] = {
             "selected_variant": chosen,
             "criterion": "mean |coverage - nominal| over 80/90/95/98% intervals, development "
-            "origins; ties: SQL",
+            "origins with target weeks up to the first confirmation origin; ties: SQL",
+            "selection_cutoff": config.calendar.selection_cutoff.date().isoformat(),
             "scores": scores.to_dict(orient="records"),
             "ladder_models_scored": sorted(set(pooled["model"]) & set(ladder)),
         }
@@ -117,15 +118,26 @@ def run_calibration(ctx: RunContext, *, force: bool = False) -> None:
         print(f"calibration: selected variant {chosen!r}")
 
 
+def selection_rows(frame: pd.DataFrame, config: ExperimentConfig) -> pd.DataFrame:
+    """Rows a choice may use: development origins, target weeks at or before ``calendar.selection_cutoff``.
+
+    Development origins forecast up to ``horizon`` weeks ahead, so without the cutoff their actuals would
+    include target weeks that the confirmation window scores.
+    """
+    keep = (frame["period"] == "development") & (frame["week"] <= config.calendar.selection_cutoff)
+    return frame.loc[keep]
+
+
 def _pooled_development_summary(
     ctx: RunContext, frames: dict[tuple[str, str], pd.DataFrame], config: ExperimentConfig
 ) -> pd.DataFrame:
-    """Metric summary of development rows pooled over tenants, per model and variant."""
+    """Metric summary of the selection rows (``selection_rows``), pooled over tenants, per model and
+    variant."""
     out = ctx.root / "calibration" / "calibrated"
     by_model: dict[str, list[pd.DataFrame]] = {}
     for tenant, label in frames:
         frame = with_periods(pd.read_parquet(out / tenant / f"{label}.parquet"), config)
-        dev = frame.loc[frame["period"] == "development"].drop(columns="period")
+        dev = selection_rows(frame, config).drop(columns="period")
         by_model.setdefault(label, []).append(dev)
     tables = []
     for pieces in by_model.values():

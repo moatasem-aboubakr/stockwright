@@ -3,17 +3,25 @@
 For each level τ and bin b the offset ``c_{τ,b}`` is the finite-sample conformal quantile of the normalised
 residuals ``r = (y - q̂_τ) / s`` that fall in the bin: the order statistic of rank ``ceil((n+1)τ)`` for
 τ >= 0.5 and ``floor((n+1)τ)`` for τ < 0.5, clamped to [1, n] (split conformal, Vovk et al., 2005; Romano,
-Patterson & Candès, 2019, "Conformalized quantile regression"). ``s`` is the SKU's scale at the forecast
-origin, the in-sample mean absolute one-step naive error (``metrics.metric_scale``, the ``scale`` column of a
-Scored frame); a missing or zero scale counts as one unit (:func:`calibration_scale`). The calibrated quantile
-is ``max(0, q̂_τ + c_{τ,b} s)``, then the levels are sorted. For a point model (every q̂_τ equal) this is the
-empirical distribution of scaled residuals around the point forecast, rescaled to the SKU.
+Patterson & Candès, 2019, "Conformalized quantile regression"). ``s`` is the SKU's normalising scale at the
+forecast origin (:func:`normalising_scale`, the ``cal_scale`` column of a Scored frame); a missing or zero
+scale counts as one unit (:func:`calibration_scale`). The calibrated quantile is ``max(0, q̂_τ + c_{τ,b} s)``,
+then the levels are sorted. For a point model (every q̂_τ equal) this is the empirical distribution of scaled
+residuals around the point forecast, rescaled to the SKU.
 
 Normalising makes the offsets scale-free (normalised conformal prediction; Lei, G'Sell, Rinaldo, Tibshirani &
 Wasserman, 2018, "Distribution-free predictive inference for regression", §5.2). A bin pools SKUs of very
 different volume, so offsets in demand units would give a SKU selling a few units a week the residual
 quantiles of SKUs selling hundreds, and the reverse. ``normalise=False`` keeps offsets in demand units; it is
 only used for calibrators stored in format 1, before normalisation was introduced.
+
+The normalising scale is the mean absolute one-step naive error over the weeks up to the origin, with each
+step winsorised at ``WINSOR_MULTIPLE`` (3) times the median of the SKU's non-zero steps. It is deliberately
+not ``metrics.metric_scale`` (the fev-bench scale of the scaled metrics, the ``scale`` column): one
+wholesale-sized week enters that mean twice and never leaves it, and since every calibrated offset is
+multiplied by ``s``, a single historical spike multiplied a SKU's upper quantiles and its order-up-to level
+several times over. ``experiments/studies/calibration_scale.py`` compares candidate scales on synthetic lumpy
+SKUs with known demand; its results and the choice are summarised in docs/models/MODEL_CARD.md.
 
 Variants:
 
@@ -51,9 +59,14 @@ from stockwright.ml.models.base import check_levels
 
 Variant = Literal["none", "global", "mondrian", "tracking"]
 VARIANTS: Final[tuple[Variant, ...]] = ("none", "global", "mondrian", "tracking")
-FORMAT_VERSION: Final[int] = 2
-# Format 1 stored offsets in demand units (no normalisation); it is still read, with ``normalise=False``.
+# Format history: 1 stored offsets in demand units (still read, with ``normalise=False``); 2 normalised by
+# the unwinsorised metric scale and was never released (not read: its offsets mean something else); 3
+# normalises by ``normalising_scale``.
+FORMAT_VERSION: Final[int] = 3
 _LEGACY_FORMAT: Final[int] = 1
+CAL_SCALE_COLUMN: Final[str] = "cal_scale"
+# Steps larger than this multiple of the median non-zero step are clipped before averaging.
+WINSOR_MULTIPLE: Final[float] = 3.0
 # (n + 1) τ is computed in floating point, where e.g. 100 * 0.9 = 90.00000000000001; ranks are rounded
 # against this tolerance so that exact products are not pushed to the next integer.
 _RANK_TOLERANCE: Final[float] = 1e-9
@@ -69,6 +82,23 @@ def conformal_ranks(n: int, levels: Sequence[float]) -> np.ndarray:
         tau >= 0.5, np.ceil(position - _RANK_TOLERANCE), np.floor(position + _RANK_TOLERANCE)
     ).astype(np.int64)
     return np.clip(rank, 1, n)
+
+
+def normalising_scale(demand: pd.DataFrame, cutoff: pd.Timestamp) -> pd.Series:
+    """Per-SKU normalising scale from weeks <= ``cutoff`` (see the module docstring), named ``cal_scale``.
+
+    Every SKU with a week at or before the cutoff gets an entry; it is NaN when the SKU has fewer than two
+    weeks or no non-zero step (``calibration_scale`` then counts it as one unit).
+    """
+    window = demand.loc[demand["week"] <= cutoff, ["sku", "week", "y"]].sort_values(["sku", "week"])
+    skus = pd.Index(window["sku"].astype(str).unique(), name="sku").sort_values()
+    steps = pd.DataFrame(
+        {"sku": window["sku"].astype(str), "d": window.groupby("sku", sort=True)["y"].diff().abs()}
+    ).dropna()
+    cap = steps.loc[steps["d"] > 0].groupby("sku")["d"].median() * WINSOR_MULTIPLE
+    clipped: pd.Series = steps["d"].clip(upper=steps["sku"].map(cap).fillna(0.0))
+    scale: pd.Series = clipped.groupby(steps["sku"]).mean().reindex(skus)
+    return scale.where(scale > 0).astype(np.float64).rename(CAL_SCALE_COLUMN)
 
 
 def calibration_scale(scale: ArrayLike) -> np.ndarray:
@@ -122,7 +152,7 @@ class Calibrator:
 
     def fit(self, scored: pd.DataFrame) -> Self:
         """Estimate offsets from a Scored frame of past forecasts (needs ``y``, ``h``, quantile columns,
-        ``scale`` when normalising, and ``cls`` and ``week`` for the binned variants)."""
+        ``cal_scale`` when normalising, and ``cls`` and ``week`` for the binned variants)."""
         self.global_bin = None
         self.horizon_bins, self.class_horizon_bins = {}, {}
         if self.variant == "none":
@@ -137,7 +167,7 @@ class Calibrator:
         if not np.isfinite(R).all():
             raise ValueError("residuals must be finite (missing actuals or quantiles?)")
         if self.normalise:
-            R = R / calibration_scale(scored["scale"].to_numpy(dtype=np.float64))[:, None]
+            R = R / calibration_scale(scored[CAL_SCALE_COLUMN].to_numpy(dtype=np.float64))[:, None]
 
         self.global_bin = self._bin(scored, R, np.ones(len(scored), dtype=bool))
         if self.variant in ("mondrian", "tracking"):
@@ -159,7 +189,7 @@ class Calibrator:
     def _required_columns(self) -> list[str]:
         needed = ["y", "h", *level_cols(self.levels)]
         if self.normalise:
-            needed.append("scale")
+            needed.append(CAL_SCALE_COLUMN)
         if self.variant in ("mondrian", "tracking"):
             needed.append("cls")
         if self.variant == "tracking":
@@ -204,10 +234,10 @@ class Calibrator:
         """Calibrated copy of ``forecast``: quantile columns shifted, clipped at 0 and sorted across levels.
 
         ``classes`` maps each SKU to its Syntetos-Boylan class at the forecast origin (used by ``mondrian``
-        and ``tracking``; every SKU of the forecast must be present). ``scales`` maps each SKU to its scale
-        at the forecast origin (``metrics.metric_scale``; NaN is allowed and counts as 1); it is required when
-        the calibrator normalises, and every SKU of the forecast must be present. Other columns are kept as
-        they are.
+        and ``tracking``; every SKU of the forecast must be present). ``scales`` maps each SKU to its
+        normalising scale at the forecast origin (:func:`normalising_scale`; NaN is allowed and counts as 1);
+        it is required when the calibrator normalises, and every SKU of the forecast must be present. Other
+        columns are kept as they are.
         """
         if not self.fitted:
             raise RuntimeError("calibrator is not fitted")
@@ -219,7 +249,7 @@ class Calibrator:
         if self.normalise:
             if scales is None:
                 raise ValueError("a normalising calibrator needs the SKUs' scales")
-            _require_skus(skus, scales, "scale")
+            _require_skus(skus, scales, "normalising scale")
             row_scale = calibration_scale(skus.map(dict(scales)).to_numpy(dtype=np.float64))
         if self.variant == "global":
             offsets = self.offsets_for(None, 0).offsets  # one bin for every row

@@ -137,13 +137,42 @@ def library_deviations() -> list[Deviation]:
             ),
         ),
         Deviation(
+            id="calibration_normalising_scale",
+            kind="method",
+            section="6",
+            description=(
+                "Conformal residuals are divided by a per-SKU normalising scale before pooling and offsets "
+                "are multiplied back by it (D12). The scale is the mean absolute one-step naive error up to "
+                "the origin with each step winsorised at 3x the median non-zero step "
+                "(ml.calibration.normalising_scale), not the unwinsorised metric scale, so one "
+                "wholesale-sized week cannot multiply a SKU's calibrated quantiles (D14; "
+                "experiments/studies/calibration_scale)."
+            ),
+            expected="per-level split conformal offsets in demand units",
+            observed="normalised conformal offsets, winsorised naive-error scale",
+        ),
+        Deviation(
+            id="selection_before_confirmation",
+            kind="method",
+            section="3",
+            description=(
+                "Choices (calibration variant, champion) use development rows whose target week is at or "
+                "before the first confirmation origin. Development origins forecast 8 weeks ahead, so their "
+                "later targets are weeks the confirmation window scores; in the pre-registered calendar the "
+                "choices would otherwise see 7 of the 11 confirmation target weeks (D15)."
+            ),
+            expected="choices on development origins",
+            observed="choices on development origins, target weeks <= first confirmation origin",
+        ),
+        Deviation(
             id="variant_selection_pooling",
             kind="unspecified_detail",
             section="6",
             description=(
                 "The calibration variant is chosen once for all models and tenants: per model, mean "
-                "|coverage - nominal| over the 80/90/95/98% intervals on development origins, averaged over "
-                "the ladder models with equal weight; ties broken by the same average of SQL."
+                "|coverage - nominal| over the 80/90/95/98% intervals on the selection window (development "
+                "origins, target weeks up to the first confirmation origin), averaged over the ladder models "
+                "with equal weight; ties broken by the same average of SQL (PREREGISTRATION D15, D17)."
             ),
         ),
         Deviation(
@@ -151,9 +180,10 @@ def library_deviations() -> list[Deviation]:
             kind="unspecified_detail",
             section="3, 8",
             description=(
-                "The champion is the ladder model with the lowest mean SQL on development origins under the "
-                "selected calibration variant, chosen per tenant for the decision replay and H2 (the "
-                "product's behaviour, ADR-0004); H3's 'best model' is the champion pooled over tenants."
+                "The champion is the ladder model with the lowest mean SQL on the selection window "
+                "(development origins, target weeks up to the first confirmation origin) under the selected "
+                "calibration variant, chosen per tenant for the decision replay and H2 (the product's "
+                "behaviour, ADR-0004); H3's 'best model' is the champion pooled over tenants (D15, D17)."
             ),
         ),
         Deviation(

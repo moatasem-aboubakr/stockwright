@@ -129,7 +129,7 @@ normalised to midnight.
 | `OrderLines` | `order_id: str`, `sku: str`, `ordered_at: datetime64`, `quantity: float`, `unit_price: float`, `customer_id: str \| NA` | output of ingest after contracts |
 | `Demand` | `sku: str`, `week: datetime64`, `y: float`, `price: float` (plain mean of the week's line unit prices, NaN if no sale), `closed: bool` (known closure week) | one row per (sku, week) from the SKU's first sale to the panel end, consecutive Mondays; zero-filled; `y >= 0` |
 | `Forecast` | `sku`, `origin` (last observed week), `h` (1..H), `week` (= origin + h weeks), `model: str`, and one float column per level named by `level_col(q)` | quantile columns non-decreasing across levels, `>= 0` |
-| `Scored` | `Forecast` columns + `y` (actual) + `cls` (Syntetos-Boylan class at origin) + `scale` (per-SKU metric scale at origin, NaN if undefined) | only rows whose target week has an actual |
+| `Scored` | `Forecast` columns + `y` (actual) + `cls` (Syntetos-Boylan class at origin) + `scale` (per-SKU metric scale at origin, NaN if undefined) + `cal_scale` (per-SKU calibration scale at origin, NaN if undefined) | only rows whose target week has an actual |
 
 Calibrated frames carry an extra `variant` column.
 
@@ -253,11 +253,14 @@ class Calibrator:
 Per level τ and bin b, the offset `c_{τ,b}` is the finite-sample conformal quantile of the normalised residual
 `(y − q̂_τ) / s` (rank `ceil((n+1)τ)` for τ ≥ 0.5, `floor((n+1)τ)` for τ < 0.5, computed with a 1e-9 tolerance,
 clamped to [1, n]); the calibrated quantile is `max(0, q̂_τ + c_{τ,b} · s)`, followed by sorting across levels.
-`s` is the SKU's scale at the origin (`metric_scale`, the mean absolute one-step naive error; the `scale`
-column when fitting, the `scales` mapping when applying); a missing or zero scale counts as 1. Normalising keeps
-a bin that pools SKUs of very different volume from giving a slow seller the residual spread of a fast one
-(which made orders for low-volume lumpy SKUs many times too large). Calibrators stored in format 1 hold offsets
-in demand units and are still applied that way (`normalise=False`); new ones are written in format 2. `mondrian` bins are
+`s` is the SKU's calibration scale at the origin (`normalising_scale`: the mean absolute one-step naive error
+with each step winsorised at 3x the SKU's median non-zero step; the `cal_scale` column when fitting, the
+`scales` mapping when applying); a missing or zero scale counts as 1. Normalising keeps a bin that pools SKUs of
+very different volume from giving a slow seller the residual spread of a fast one (which made orders for
+low-volume lumpy SKUs many times too large); winsorising keeps one wholesale-sized week from multiplying a SKU's
+offsets (the unwinsorised `metric_scale` still scales the metrics). Calibrators stored in format 1 hold offsets
+in demand units and are still applied that way (`normalise=False`); format 2 (normalised by the unwinsorised
+scale) was never released and is refused; new ones are written in format 3. `mondrian` bins are
 class × horizon; a bin with fewer than `min_bin_size` residuals falls back to the horizon-only bin, then to the
 global bin, which is used whatever its size. `tracking` starts from the `mondrian` offsets of the same window
 and takes one step per target week in time order, `c ← c + η(τ − mean 1{r ≤ c})`, with
