@@ -351,6 +351,105 @@ def test_checkout_is_refused_while_a_subscription_is_live(
     assert len(fake_stripe.requests) == 1
 
 
+def _subscription_row(conn: psycopg.Connection, org_id: uuid.UUID) -> tuple[str | None, str, str]:
+    row = conn.execute(
+        "SELECT provider_subscription_id, plan, status FROM subscriptions WHERE org_id = %s", (org_id,)
+    ).fetchone()
+    assert row is not None
+    return row[0], row[1], row[2]
+
+
+def _cancellation_jobs(conn: psycopg.Connection, sub_id: str) -> list[tuple[str]]:
+    return conn.execute(
+        "SELECT status FROM jobs WHERE kind = 'cancel_orphaned_subscription' "
+        "AND payload->>'subscription_id' = %s",
+        (sub_id,),
+    ).fetchall()
+
+
+def test_a_resubscription_after_a_cancellation_applies_when_checkout_is_delivered_first(
+    stripe_client: TestClient, paying_org: tuple[Browser, uuid.UUID], owner_conn: psycopg.Connection
+) -> None:
+    """Stripe does not order events: the new subscription's Checkout completion can arrive before its own
+    subscription events. It must not inherit the canceled status of the subscription it replaces."""
+    browser, org_id = paying_org
+    t0, old, new = int(time.time()) - 100, f"sub_{uuid.uuid4().hex}", f"sub_{uuid.uuid4().hex}"
+    customer = f"cus_{uuid.uuid4().hex}"
+    linked = {"client_reference_id": str(org_id), "customer": customer}
+    send(stripe_client, event("checkout.session.completed", {**linked, "subscription": old}, created=t0))
+    send(
+        stripe_client,
+        event(
+            "customer.subscription.created",
+            {**subscription(org_id, "active", sub_id=old), "customer": customer},
+            created=t0 + 1,
+        ),
+    )
+    ended = {**subscription(org_id, "canceled", sub_id=old), "customer": customer}
+    assert send(stripe_client, event("customer.subscription.deleted", ended, created=t0 + 2)).json() == {
+        "status": "processed"
+    }
+    assert plan_and_status(owner_conn, org_id) == ("free", "free", "canceled")
+
+    assert browser.post(f"/api/v1/orgs/{org_id}/billing/checkout", {"plan": "business"}).status_code == 200
+    completed = event("checkout.session.completed", {**linked, "subscription": new}, created=t0 + 3)
+    assert send(stripe_client, completed).json() == {"status": "processed"}
+    assert _subscription_row(owner_conn, org_id) == (old, "free", "canceled")  # linked by its own events
+    started = {**subscription(org_id, "active", sub_id=new, price=PRICE_BUSINESS), "customer": customer}
+    assert send(stripe_client, event("customer.subscription.created", started, created=t0 + 4)).json() == {
+        "status": "processed"
+    }
+    assert send(stripe_client, event("customer.subscription.updated", started, created=t0 + 5)).json() == {
+        "status": "processed"
+    }
+    assert _subscription_row(owner_conn, org_id) == (new, "business", "active")
+    assert plan_and_status(owner_conn, org_id) == ("business", "business", "active")
+    assert _cancellation_jobs(owner_conn, new) == []
+    # The owner can no longer open another Checkout: a live subscription is tracked again.
+    assert error_code(browser.post(f"/api/v1/orgs/{org_id}/billing/checkout", {"plan": "team"})) == (
+        "subscription_exists"
+    )
+
+
+def test_a_second_paid_checkout_is_canceled_and_never_replaces_the_tracked_subscription(
+    stripe_client: TestClient, paying_org: tuple[Browser, uuid.UUID], owner_conn: psycopg.Connection
+) -> None:
+    """Two Checkout sessions opened before either completes (each stays payable for 24 hours) can both be
+    paid. The first subscription linked is kept; the second is canceled and its events change nothing."""
+    browser, org_id = paying_org
+    assert browser.post(f"/api/v1/orgs/{org_id}/billing/checkout", {"plan": "team"}).status_code == 200
+    assert browser.post(f"/api/v1/orgs/{org_id}/billing/checkout", {"plan": "business"}).status_code == 200
+    t0, first, second = int(time.time()) - 100, f"sub_{uuid.uuid4().hex}", f"sub_{uuid.uuid4().hex}"
+    customer = f"cus_{uuid.uuid4().hex}"
+    linked = {"client_reference_id": str(org_id), "customer": customer}
+    team = {**subscription(org_id, "active", sub_id=first), "customer": customer}
+    business = {**subscription(org_id, "active", sub_id=second, price=PRICE_BUSINESS), "customer": customer}
+
+    send(stripe_client, event("checkout.session.completed", {**linked, "subscription": first}, created=t0))
+    send(stripe_client, event("customer.subscription.created", team, created=t0 + 1))
+    duplicate = event("checkout.session.completed", {**linked, "subscription": second}, created=t0 + 2)
+    assert send(stripe_client, duplicate).json() == {"status": "rejected"}
+    assert send(stripe_client, event("customer.subscription.created", business, created=t0 + 3)).json() == {
+        "status": "rejected"
+    }
+    assert _cancellation_jobs(owner_conn, second) == [("queued",)]  # once, though two events named it
+    errors = owner_conn.execute(
+        "SELECT error FROM billing_events WHERE provider_event_id = %s", (duplicate["id"],)
+    ).fetchone()
+    assert errors == ("duplicate subscription",)
+
+    # The tracked subscription keeps applying; the duplicate never flips the plan.
+    assert send(stripe_client, event("customer.subscription.updated", team, created=t0 + 4)).json() == {
+        "status": "processed"
+    }
+    assert _subscription_row(owner_conn, org_id) == (first, "team", "active")
+    assert plan_and_status(owner_conn, org_id) == ("team", "team", "active")
+    # Stripe's notice that the duplicate was canceled changes nothing either.
+    gone = event("customer.subscription.deleted", {**business, "status": "canceled"}, created=t0 + 5)
+    assert send(stripe_client, gone).json() == {"status": "ignored"}
+    assert _subscription_row(owner_conn, org_id) == (first, "team", "active")
+
+
 def test_checkout_paid_after_org_deletion_cancels_the_new_subscription(
     paying_org: tuple[Browser, uuid.UUID],
     fake_stripe: FakeStripe,

@@ -620,7 +620,7 @@ hold a transaction open across long computation.
 | `send_email` | no | 60 s | 5 | account e-mails, invitations, rollback notices (`services/notifications.py`, `services/cycles.py`) | `worker.handlers` |
 | `export_org` | no | 30 min | 3 | `POST /orgs/{org_id}/export` | `worker.handlers` |
 | `delete_org` | no | 30 min | 5 | `DELETE /orgs/{org_id}`, account deletion | `worker.handlers` |
-| `cancel_orphaned_subscription` | no | 120 s | 5 | Stripe webhook naming a deleted organisation (`services/billing.py`) | `worker.handlers` |
+| `cancel_orphaned_subscription` | no | 120 s | 5 | Stripe webhook naming a deleted organisation, or a second live subscription of one organisation (`services/billing.py`) | `worker.handlers` |
 | `ingest_upload` | no | 30 min | 3 | `POST /uploads`, `POST /ingest/orders` (key `ingest:<upload_id>[:<n>]`) | `worker.product_handlers` |
 | `rebuild_demand` | no | 30 min | 3 | an accepted orders upload (key `rebuild:<upload_id>`) | `worker.product_handlers` |
 | `backtest` | yes | 6 h | 2 | `POST /backtests` | `worker.product_handlers` |
@@ -679,7 +679,11 @@ lists only the additional product modules.
   `delete_org`, which also cancels the Stripe subscription when Stripe is configured.
 - Billing: Stripe webhooks are verified (HMAC-SHA256 over `t.payload`, 300 s tolerance), idempotent per event id
   and ordered by `last_event_at`. State machine: `canceled` is terminal per subscription id; `incomplete` is
-  ignored; `paused` and `incomplete_expired` map to `canceled`; `unpaid` maps to `past_due`.
+  ignored; `paused` and `incomplete_expired` map to `canceled`; `unpaid` maps to `past_due`. One live
+  subscription per organisation: the first one linked is kept, and a second live subscription (an abandoned
+  Checkout paid later, or two owners paying) is rejected with `duplicate subscription` and canceled by a
+  `cancel_orphaned_subscription` job. After a cancellation, `checkout.session.completed` does not link the new
+  subscription; its own `customer.subscription.*` events do, so it never inherits the old one's `canceled`.
 - Request bodies: `MAX_REQUEST_BODY_BYTES` (1 MiB) by default, `MAX_UPLOAD_BYTES` (25 MiB) for
   `/api/v1/orgs/{id}/uploads` and `/api/v1/ingest/*`; checked by `Content-Length` and by counting streamed bytes.
 - Uploads: max rows, columns and cell length from `UPLOAD_MAX_ROWS` / `_COLUMNS` / `_CELL_LENGTH` (defaults
@@ -810,5 +814,6 @@ Every row describes implemented behaviour; the operator's side of each is in RUN
 | Duplicate webhook / upload / job submit | idempotency keys (`billing_events`, upload sha256, job idempotency key) |
 | Late or out-of-order Stripe event | ignored if older than `subscriptions.last_event_at` |
 | Second Checkout while subscribed | 409 `subscription_exists` |
+| Two Checkout sessions paid (each stays payable for 24 h) | the first subscription linked is kept; the second's events answer `rejected` (`billing_events.error = 'duplicate subscription'`) and queue one `cancel_orphaned_subscription` job for it |
 | Checkout paid after the organisation was deleted (sessions stay payable up to 24 h) | webhook answers `rejected` (`billing_events.error = 'deleted organization'`) and queues `cancel_orphaned_subscription`, which cancels the new Stripe subscription; organisations known only by an `org.deleted` audit entry count as deleted, unknown ones stay `unknown organization` and are not touched |
 | Stripe not configured | billing endpoints return 503 `billing_unavailable`; plan limits still enforced |

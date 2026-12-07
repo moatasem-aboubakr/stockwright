@@ -103,8 +103,9 @@ Test paths are relative to `tests/`.
   (`platform/test_auth_flows.py::test_totp_after_an_encryption_key_change_is_refused_like_a_wrong_code`).
 - Suspected, not confirmed: the 15 s statement timeout also applies to the worker, so deleting a very large tenant
   in one cascade may time out on every attempt, leaving the org hidden but its data in place.
-- Worker database errors: in the stage-3 working tree `run_forever` retries claim and maintenance with a capped
-  backoff instead of exiting; the security round did not test this. Stale jobs are reaped only between jobs.
+- Worker database errors: `run_forever` retries claim and maintenance with a capped exponential backoff (up to
+  30 s) instead of exiting (reliability suite, `tests/reliability/test_rel_database_outage.py`). Stale jobs are
+  reaped only between jobs.
 - Stripe and SMTP integrations are tested against local fakes, not the real services.
 - Open: the e-mail address redaction regex (`services/emails.redact_addresses`) is quadratic in the length of
   `@`-free runs; it only sees server-side error text, so no exploit path was found (ISSUES.md SEC-09).

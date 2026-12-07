@@ -282,6 +282,19 @@ class DeletedOrganizationError(EventRejectedError):
         self.subscription_id = subscription_id
 
 
+class DuplicateSubscriptionError(EventRejectedError):
+    """The event starts or updates a second live subscription while another one is tracked.
+
+    A Checkout session stays payable for 24 hours, so an owner can pay an abandoned session after a later one,
+    or two owners can pay one each. The first subscription linked to the organisation is kept, and the
+    newcomer ``subscription_id`` is canceled so the merchant is never billed twice.
+    """
+
+    def __init__(self, subscription_id: str) -> None:
+        super().__init__("duplicate subscription")
+        self.subscription_id = subscription_id
+
+
 CANCEL_ORPHANED_SUBSCRIPTION = "cancel_orphaned_subscription"
 
 
@@ -322,6 +335,13 @@ def handle_webhook(
             _queue_orphan_cancellation(db, exc.subscription_id, event["id"])
         logger.warning(
             "billing event for a deleted organization",
+            extra={"event_id": event["id"], "subscription_id": exc.subscription_id},
+        )
+    except DuplicateSubscriptionError as exc:
+        outcome = WebhookOutcome("rejected", str(exc))
+        _queue_orphan_cancellation(db, exc.subscription_id, event["id"])
+        logger.warning(
+            "billing event for a second live subscription; it is canceled",
             extra={"event_id": event["id"], "subscription_id": exc.subscription_id},
         )
     except EventRejectedError as exc:
@@ -449,10 +469,19 @@ def _link_checkout(db: Session, obj: dict[str, Any]) -> WebhookOutcome:
         raise EventRejectedError("checkout session without client_reference_id")
     started = obj.get("subscription") if isinstance(obj.get("subscription"), str) else None
     subscription = _locked_subscription(db, org_id, started)
+    stored = subscription.provider_subscription_id
+    if started is not None and stored not in (None, started):
+        if subscription.status != SubscriptionStatus.CANCELED.value:
+            raise DuplicateSubscriptionError(started)
+        # The stored subscription was canceled. Its successor is linked by its own subscription events,
+        # which name the organisation in their metadata: linking it here would pair the new id with the old
+        # subscription's canceled status, and the guard below that keeps canceled subscriptions canceled
+        # would then drop every event of the new one.
+        started = None
     if isinstance(obj.get("customer"), str):
         subscription.provider_customer_id = obj["customer"]
-    if isinstance(obj.get("subscription"), str):
-        subscription.provider_subscription_id = obj["subscription"]
+    if started is not None:
+        subscription.provider_subscription_id = started
     return WebhookOutcome("processed")
 
 
@@ -494,6 +523,14 @@ def _apply_subscription(
         # incomplete: the first payment has not succeeded yet; nothing changes until it resolves.
         return WebhookOutcome("ignored", f"subscription status {obj.get('status')} grants nothing")
     same_subscription = subscription.provider_subscription_id == subscription_id
+    if (
+        not same_subscription
+        and subscription.provider_subscription_id is not None
+        and subscription.status != SubscriptionStatus.CANCELED.value
+        and status != SubscriptionStatus.CANCELED
+    ):
+        # A different live subscription is tracked: the first one linked is kept, this one is canceled.
+        raise DuplicateSubscriptionError(subscription_id)
     if (
         same_subscription
         and subscription.status == SubscriptionStatus.CANCELED
