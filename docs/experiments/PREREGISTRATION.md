@@ -169,4 +169,220 @@ finite-sample guarantee under temporal dependence.
 
 ## Deviations
 
-None yet.
+Each entry is dated and was checked against the code at the time of writing. It gives what the frozen text says,
+what is implemented, the reason, and the expected effect on the results. Entries marked *clarification* record
+how the code reads text that was silent or ambiguous; they are listed because the reading can change the numbers.
+Entries are not edited later; a change gets a new dated entry.
+
+### 2026-12-07: library implementation (stage 1, before any experiment run)
+
+No forecast, backtest, gate or replay had been run on Online Retail II when these entries were written. The only
+real-data computation was one run of the cleaning, weekly aggregation, SKU filter, classification and ingest
+checks (entry D1).
+
+**D1. SKU filter: 2,739 SKUs instead of the expected 2,775 (§2.2).**
+
+- *Frozen text:* "Expected: 2,775 SKUs (computed at freeze time; the pipeline recomputes it)", with pre-period
+  classes lumpy 1,666, erratic 836, intermittent 173, smooth 100.
+- *Implemented:* `clean_online_retail` → `to_weekly` → `sku_filter(demand, 2011-04-25, min_history_weeks=52,
+  min_nonzero_weeks=12)`: first sale on or before 2010-04-26 and at least 12 weeks with positive demand up to and
+  including the week of 2011-04-25 (see D9 for the inclusive reading). One run on the full dataset gave
+  **2,739 SKUs (−36, −1.3 %)**. The panel matched §2.1 exactly (2009-12-07 … 2011-11-28, 104 weeks, closures
+  2009-12-28 and 2010-12-27).
+- *Reason:* the freeze-time count came from an exploratory computation that was not kept as code, and its exact
+  variant could not be reproduced. Other readings tried in the same run (strict versus inclusive cutoff and
+  history boundary) gave 2,737 to 2,762, and upper-casing stock codes gave 2,720; none gives 2,775. The most
+  likely cause is a difference in the exploratory cleaning (for example cancellation matching or duplicate
+  handling), which changes how many weeks have positive demand. The filter was not adjusted to hit the number.
+- *Decision:* the experiments use the implemented, tested filter. The SKU count and the class mix are reported
+  from the actual experiment run, not from the freeze-time figures. For orientation only, the stage-1 run gave
+  lumpy 1,659, erratic 821, intermittent 162, smooth 97 (computed with the classification variant that the final
+  code implements, but not by re-running the final code).
+- *Expected impact:* small. The population is 1.3 % smaller and the class proportions in the stage-1 run are
+  within 0.6 percentage points of the frozen ones. Tenant sizes shift accordingly.
+
+**D2. Promotion gate: studentised moving-block bootstrap, looks numbered from 1 (§8 H4).**
+
+- *Frozen text:* "one-sided paired moving-block bootstrap on per-origin SKU-mean SQL differences, block length 3,
+  5,000 resamples, α-spending α_k = 0.05 · 2^-k per challenger lineage".
+- *Implemented (`ml.gate.gate_test`):* block length 3 and 5,000 resamples as frozen, but the bootstrap is
+  **studentised (bootstrap-t)** rather than a percentile bootstrap of the mean: the observed mean is studentised
+  by the overlapping-block standard error; each resample draws ⌊T/3⌋ blocks, is centred on the mean of the
+  overlapping block means and studentised by its own standard error; p = (1 + #{pivot* ≥ observed pivot}) /
+  (1 + B). Resamples that draw the same block every time have no studentiser and count as ±∞ pivots
+  (conservative). Fewer than 6 origins gives `insufficient_data`. The reported interval is the bootstrap-t
+  interval at confidence 1 − 2α_k. **Looks are numbered from k = 1**, so the first look is tested at 0.025.
+- *Reason:* on synthetic null data the percentile version promoted an equally good challenger about 10 % of the
+  time at T = 8–12 origins and the first look (nominal 2.5 %), which would fail the H4 target. The studentised
+  version measured about 2.3 % on iid synthetic nulls and 3.4 % pooled over 800 synthetic A/A replays; an
+  independent check measured 1.3–2.3 % at T = 9–16. The frozen text does not say where k starts; with k = 0 the
+  spent alphas sum to 0.10, so only k ≥ 1 keeps each lineage at α = 0.05. These choices were made on synthetic
+  data only (ADR-0013).
+- *Expected impact:* fewer false promotions and less power when few origins are available. With block 3 and
+  T ≤ 8 origins (two blocks per resample) the gate practically never promotes at the first look: each of the
+  T − 2 blocks is drawn twice with probability 1/(T − 2)², and such a resample counts as +∞ whenever that block's
+  mean exceeds the centre, so the expected p-value is at least 1/36 (T = 8), above 0.025. This floor holds only
+  in expectation over the 5,000 resamples. At T = 8, when a single block mean exceeds the centre, Monte Carlo
+  variation can take the p-value just below 0.025 (as low as 0.022 on synthetic data); no promotion occurred in
+  2,000 synthetic iid null runs at T = 8. The gate
+  remains oversized when per-origin differences stay correlated beyond the 3-week block (about 0.05–0.07 at the
+  first look for AR(1) ρ = 0.5 on synthetic data); H4 reports the real-data A/A rate whatever it is.
+
+**D3. PIT for count data is randomised over ties (§5).**
+
+- *Frozen text:* "PIT histogram", construction unspecified.
+- *Implemented (`ml.metrics.pit_values`):* an actual strictly between two distinct quantiles gets the linear
+  interpolation between their levels. An actual equal to one or more quantiles (typical for whole-unit demand,
+  especially zeros), with j quantiles strictly below it and m at or below it, gets a uniform draw on (τ_j, τ_m);
+  below the lowest quantile (0, τ_1); above the highest (τ_L, 1). Draws use a seeded generator.
+- *Reason:* weekly demand is integer. Without randomisation over ties, and with the first implementation's draw
+  on (τ_{j+1}, τ_m), exact Poisson quantiles produced PIT histograms with empty deciles (found in the stage-1
+  review), which would make every model look miscalibrated. Randomised PIT follows Czado, Gneiting & Held (2009).
+- *Expected impact:* calibrated count forecasts give flat PIT histograms in expectation. With 15 levels the PIT
+  only places a value within one level bracket, so individual deciles can deviate by up to about one bracket for
+  coarse counts even under perfect calibration (exact Poisson(3) quantiles: deciles between 0.074 and 0.2). PIT
+  histograms are read with this caveat.
+
+**D4. LightGBM feature definitions and training set where §4.1 is silent.**
+
+- *Frozen text:* §4.1 lists the features by name.
+- *Implemented (`ml.features`, `ml.models.gbm`):*
+  1. Target scale = mean demand over the last 26 weeks at the origin (fewer weeks for younger series), falling
+     back to the SKU's whole-history mean when that is 0. Target = y / scale; predictions are multiplied back.
+  2. "Log of the scale" = natural log of that target scale.
+  3. Rolling mean, standard deviation (ddof = 1) and maximum over 4/8/26/52 weeks and the 26-week zero share use
+     the weeks available when the series is shorter than the window. Values that would need weeks before the
+     SKU's first sale (early lags, early seasonal values) are missing (NaN) and handled by LightGBM's missing-value
+     logic. `lag_1` is the origin week.
+  4. Seasonal value = demand 52 weeks before the target week; its neighbourhood mean averages that week and its
+     two neighbours over the values available.
+  5. Christmas-closure flag of the target week: closures observed at or before the origin are projected as an
+     annual calendar anchored on the week containing 1 January; a target week is flagged only if the matching
+     closure was observed by the origin.
+  6. Weeks to Christmas = weeks from the target week to the Monday-start week containing 25 December (0 in that
+     week, then counting to the next year's).
+  7. Price feature = last known weekly mean unit price divided by the median weekly mean price over the last
+     26 weeks (missing when no price was seen in that window).
+  8. Class = integer code of the Syntetos-Boylan class at the origin (computed by `classify` at each origin),
+     declared categorical.
+  9. Training rows: every (SKU, origin week, h = 1…8) in the SKU's series whose target week is at or before the
+     fit cutoff. One model per tenant (one `run_backtest` call per tenant).
+  10. Settings outside the frozen list: `n_estimators` is the number of boosting rounds; `seed` = 20261207,
+      `deterministic = true`, `num_threads = 1`.
+- *Reason:* §4.1 names the features without defining them.
+- *Expected impact:* these choices define the model. They were fixed and tested on synthetic data before any
+  LightGBM fit on real data and are not tuned.
+
+**D5. Calibration details: bin fallback and the tracking variant (§6).**
+
+- *Frozen text:* `mondrian` = per-level split conformal per class × horizon bin; `tracking` = "online per-level
+  quantile tracking on top of `mondrian`, step size 0.05 × bin scale".
+- *Implemented (`ml.calibration`):* conformal offsets use rank ⌈(n+1)τ⌉ for τ ≥ 0.5 and ⌊(n+1)τ⌋ for τ < 0.5,
+  clamped to [1, n]. A class × horizon bin with fewer than 50 residuals falls back to the horizon-only bin, then to
+  the global bin, which is used whatever its size. `tracking` starts at every origin from the `mondrian` offsets
+  fitted on the same calibration window and takes one step per target week in time order over that window's
+  residuals: c ← c + η(τ − mean over the week's rows of 1{r ≤ c}), with η = 0.05 × the bin's mean absolute
+  residual (over its rows and levels). It does not carry state from one origin to the next.
+- *Reason:* the frozen text defines neither the minimum bin size nor "bin scale", and keeping each origin's
+  calibrator a function of its own window makes the variants comparable on identical residuals.
+- *Expected impact:* `tracking` is a recency-weighting heuristic on the same window, without a coverage guarantee;
+  it re-uses the residuals that set its starting point. Its comparison with `mondrian` is read as such. Small
+  classes (smooth, intermittent) fall back to coarser bins more often.
+
+**D6. Calibration window reading (§3), clarification.**
+
+- *Frozen text:* calibration for origin k "only uses residuals from earlier origins j whose target week j+h ≤ k,
+  from the last 8 such origins".
+- *Implemented (`ml.backtest.calibration_window`):* take the last 8 origins before k, then keep the residuals whose
+  target week is ≤ k. Horizon-h residuals therefore come from 9 − h origins (h = 1: 8 origins; h = 8: 1 origin).
+  The other reading, the last 8 qualifying origins per horizon, would give every horizon 8 origins and reach
+  further back for long horizons.
+- *Reason:* the code was written to the first reading; the ambiguity was found in the stage-1 review. The
+  implemented reading is kept rather than changed after review without a protocol reason.
+- *Expected impact:* long-horizon bins have fewer and more recent residuals, so they fall back to coarser bins
+  more often and their offsets are noisier. The first origin has no calibrated forecasts; it lies in the unscored
+  warm-up (origins 1–8), so scoring is unaffected.
+
+**D7. Lag-1 autocorrelation for the copula (§7). Status: open until the experiment configuration is fixed.**
+
+- *Frozen text:* "Gaussian copula with the SKU's lag-1 autocorrelation before the origin".
+- *Implemented (`ml.paths.lag1_autocorrelation`):* the sample lag-1 autocorrelation (missing weeks ignored), by
+  default shrunk by k / (k + 10), where k is the number of weeks with positive demand. `shrinkage=0` gives the
+  plain estimate.
+- *Resolution:* the experiment configuration records the shrinkage value. With `shrinkage=0` there is no
+  deviation. If the default is used, this entry is the deviation: the reason is that the sample estimate is noisy
+  and biased for series with few sales, and the expected impact is that ρ is pulled towards 0 for intermittent
+  SKUs, which narrows multi-week protection-demand distributions (and lowers high-service order-up-to levels)
+  where the true ρ is positive.
+- *Related reading:* the latent copula correlation is set equal to the demand-scale autocorrelation. For skewed or
+  intermittent marginals the generated paths' rank correlation is lower than the latent ρ, so dependence is
+  somewhat understated. The frozen wording allows this reading.
+
+**D8. A/A replay, power injection and the Clopper-Pearson bound (§8 H4), clarification.**
+
+- *Implemented (`ml.gate.aa_replay`, `power_curve`):* each A/A replay swaps the two arms of every SKU independently
+  with probability 1/2 (independent spawned random streams) and runs the gate at look 1. Power multiplies the
+  challenger's losses by 1 − improvement (0.05 and 0.10) with the same swaps and bootstrap streams. The reported
+  Clopper-Pearson upper bound is the upper end of the two-sided 95 % interval, which is a one-sided 97.5 % bound.
+- *Expected impact:* the swap is an exact null only if neither arm is persistently better on particular SKUs;
+  persistent SKU-level differences inflate the measured false-promotion rate, which works against passing H4. The
+  two-sided bound is more conservative than a one-sided 95 % bound.
+
+**D9. Cut-offs, classification, cleaning and metric conventions, clarification.**
+
+- "Before the origin" and "before 2011-04-25" are read as "observed by the end of the origin week", that is
+  weeks ≤ origin, consistent with §3 (forecasts are made at the end of origin week t). This applies to the SKU
+  filter (positive weeks counted including the week of 2011-04-25), classification, the metric scale and the
+  features.
+- Classification uses every week from the SKU's first sale up to and including the origin, closure weeks
+  included as zero demand, and the population variance of the non-zero sizes for CV². The first implementation
+  left closure weeks out; it was changed to include them because §2.1 keeps closures as zero-demand weeks and
+  §2.2 does not exclude them. The stage-1 data run also showed that the inclusive variant is closer to the frozen
+  class counts, so this choice was not made blind to those counts.
+- Cleaning: rule 6 flags (does not remove) lines at least 20 × their SKU's median line quantity. Rule 7 drops the
+  first and last calendar weeks when the first or last timestamp does not cover them completely; on the dataset
+  this drops exactly the two weeks named in §2.1. Weekly price is the plain mean of the week's line unit prices.
+- Metric scale = mean |y_t − y_{t−1}| over the SKU's weeks from its first sale up to and including the origin
+  (zero weeks and closures included). Rows whose scale is zero or undefined are left out of the scaled metrics.
+- Quantile losses follow fev-bench: 2 × pinball for SQL, WQL and CRPS; rankings are unaffected by the factor. CRPS
+  integrates by the trapezoid rule between the outermost levels (0.01 and 0.99) without tail extrapolation, which
+  slightly underestimates it.
+- Interval coverage counts an actual on a bound as covered (closed interval). For whole-unit demand, for example
+  a zero week with a lower quantile of 0, this gives higher coverage than a half-open interval would; H2 coverage
+  is measured with closed intervals.
+- Wilcoxon signed-rank tests are two-sided, drop zero differences (Wilcoxon's original treatment) and use, for
+  each pair, the SKUs where both models have a value.
+
+**D10. Supply simulation conventions (§2.3, §7), clarification.**
+
+- Lead-time discretisation: week w ≥ 2 gets the gamma mass in [w − 0.5, w + 0.5); week 1 also takes the mass
+  below 0.5; mass above 6.5 is removed and the rest renormalised (the truncation §2.3 requires). Resulting means:
+  T0 1.49, T1 2.49, **T2 3.49 weeks** (nominal 1.5, 2.5, 4.0). The import profile is therefore shorter on average
+  than its nominal mean.
+- Timing: an order placed at the end of week t with lead time L is available from week t + L + 1, so the
+  protection interval is horizons 1 … R + L. With R = 1 and L ≤ 6 this always lies within H = 8, so the experiments
+  never need demand beyond the forecast horizon.
+- Order-up-to level: inverse empirical CDF of protection-interval demand over the 1,000 paths. Quantile function
+  between levels: linear; beyond the outer levels: exponential tails fitted to the two outermost spacings, floored
+  at 0.
+- Replay: lost sales; each week's order is ⌈S − (on hand + on order)⌉, floored at 0; lead times are drawn up front
+  per SKU and week, so every point of a sweep faces the same supply (common random numbers). Average on-hand is
+  the mean end-of-week stock after demand is served. Frontier fill rate is pooled (total served / total
+  demanded).
+- Matched inventory: the policy's efficient (non-dominated) frontier is interpolated linearly and held at its last
+  efficient fill rate up to the largest inventory any swept service level reached. Rule points outside the
+  inventory range the sweep reached get no comparison; nothing is extrapolated.
+
+**D11. Model fallbacks and the foundation-model quantile mapping (§4), clarification.**
+
+- Fallbacks for short histories: `ets` forecasts the history mean below 8 weeks (AutoETS cannot fit), and
+  `moving_average` averages the available weeks below 8. `seasonal_naive` treats weeks before the first sale as
+  zero. Every filtered SKU has at least 52 weeks of history, so none of these paths is reached in the experiments.
+- Chronos models emit quantiles at their own levels (Chronos-Bolt 0.1 … 0.9; Chronos-2 0.01, 0.05, 0.1 … 0.9,
+  0.95, 0.99). They are mapped to the §5 levels by linear interpolation in normal-score space Φ⁻¹(τ),
+  extrapolating along the outermost segment, then sorted and clipped at 0. For Chronos-Bolt the levels 0.01,
+  0.025, 0.05, 0.95, 0.975 and 0.99 are therefore extrapolated; for Chronos-2 only 0.025 and 0.975 are
+  interpolated. Context is the SKU's full history at the origin.
+- *Expected impact:* Chronos-Bolt's uncalibrated (`none`) 90/95/98 % coverage reflects the extrapolation rule as
+  much as the model. The calibrated variants adjust every level. The uncalibrated miss that H2 reports for
+  `chronos2` uses native endpoints for the 80 % and 98 % intervals and interpolated ones for 95 %.
