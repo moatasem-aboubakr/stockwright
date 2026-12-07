@@ -6,7 +6,9 @@ One run, in order:
 2. rebuild the weekly demand panel so newly arrived actuals are included;
 3. score earlier forecasts against the new actuals (``monitor_points``);
 4. apply the coverage breach rule to the champion; on a breach roll back to the previous champion, write an
-   audit entry and e-mail the organisation's owners and admins (best effort);
+   audit entry and queue one ``send_email`` job (template ``model_rolled_back``) per owner and admin, all in
+   the rollback's transaction: the notices exist exactly when the rollback committed, and the queue retries
+   a failed delivery with backoff instead of the cycle dropping it;
 5. forecast with the (possibly restored) champion;
 6. create a draft order proposal from that forecast.
 
@@ -16,7 +18,6 @@ job id and at most one proposal is drafted per forecast run by the cycle.
 
 from __future__ import annotations
 
-import logging
 import uuid
 from dataclasses import asdict
 from datetime import datetime
@@ -27,9 +28,8 @@ from sqlalchemy.orm import Session
 
 from stockwright.app.config import Settings
 from stockwright.app.db import Database
-from stockwright.app.email import EmailMessage, app_link, build_email_backend
 from stockwright.app.errors import AppError
-from stockwright.app.models import Job, Membership, OrderProposal, Organization, Role, User
+from stockwright.app.models import Job, Membership, OrderProposal, Role, User
 from stockwright.app.services import audit, demo, monitoring, orders, registry, uploads
 from stockwright.app.services.access import OrgAccess
 from stockwright.app.services.backtests import current_champion
@@ -38,10 +38,13 @@ from stockwright.app.services.jobs import active_job, enqueue
 from stockwright.app.services.members import lock_org
 from stockwright.app.services.panel import json_safe
 
-logger = logging.getLogger(__name__)
+ROLLBACK_TEMPLATE = "model_rolled_back"
 
 
 def request_cycle(db: Session, access: OrgAccess) -> Job:
+    # Serialised on the organisation row (as backtest and forecast requests are): two simultaneous requests
+    # must not both pass the "no active cycle" check and queue two cycles.
+    lock_org(db, access.org_id)
     existing = active_job(db, access.org_id, "weekly_cycle")
     if existing is not None:
         return existing
@@ -57,44 +60,48 @@ def request_cycle(db: Session, access: OrgAccess) -> Job:
     return job
 
 
-def _recipients(db: Session, org_id: uuid.UUID) -> tuple[str, list[str]]:
-    org = db.get_one(Organization, org_id)
-    emails = db.scalars(
-        select(User.email)
-        .join(Membership, Membership.user_id == User.id)
-        .where(
-            Membership.org_id == org_id,
-            Membership.role.in_([Role.OWNER.value, Role.ADMIN.value]),
-            User.deleted_at.is_(None),
+def _recipient_ids(db: Session, org_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(
+        db.scalars(
+            select(User.id)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Membership.org_id == org_id,
+                Membership.role.in_([Role.OWNER.value, Role.ADMIN.value]),
+                User.deleted_at.is_(None),
+            )
+            .order_by(User.id)
         )
     )
-    return org.name, list(emails)
 
 
-def notify_rollback(
-    database: Database, settings: Settings, org_id: uuid.UUID, details: dict[str, Any]
+def queue_rollback_notices(
+    db: Session, org_id: uuid.UUID, *, rolled_back_id: uuid.UUID, check: dict[str, Any]
 ) -> int:
-    """E-mail owners and admins about an automatic rollback; failures are logged, never raised."""
-    with database.transaction() as db:
-        org_name, recipients = _recipients(db, org_id)
-    link = app_link(settings, f"/orgs/{org_id}/models")
-    body = (
-        f"Stockwright rolled back the forecasting model of {org_name}.\n\n"
-        f"Live 80 % interval coverage over the last {details['weeks']} weeks was "
-        f"{details['coverage']:.1%} ({details['covered']} of {details['n']} SKU-weeks); its upper "
-        f"confidence bound {details['upper_bound']:.1%} is below the 80 % target. The previous champion "
-        "is forecasting again.\n\n"
-        f"Review the evidence: {link}\n"
-    )
-    backend = build_email_backend(settings)
-    sent = 0
-    for address in recipients:
-        try:
-            backend.send(EmailMessage(to=address, subject=f"Model rolled back for {org_name}", body=body))
-            sent += 1
-        except Exception:  # a notification failure must not undo the rollback
-            logger.exception("rollback notification failed", extra={"org_id": str(org_id)})
-    return sent
+    """Queue one ``send_email`` job per owner and admin in the caller's (the rollback's) transaction.
+
+    The worker composes each message at send time (services/emails.py) and re-checks that the recipient is
+    still an owner or admin. Keys are per rolled-back version and user, so a retried cycle queues nothing
+    twice. Returns how many notices were queued."""
+    recipients = _recipient_ids(db, org_id)
+    for user_id in recipients:
+        enqueue(
+            db,
+            "send_email",
+            org_id=org_id,
+            payload={
+                "template": ROLLBACK_TEMPLATE,
+                "user_id": str(user_id),
+                "org_id": str(org_id),
+                "weeks": int(check["weeks"]),
+                "covered": int(check["covered"]),
+                "n": int(check["n"]),
+                "coverage": float(check["coverage"]),
+                "upper_bound": float(check["upper_bound"]),
+            },
+            idempotency_key=f"{ROLLBACK_TEMPLATE}:{rolled_back_id}:{user_id}",
+        )
+    return len(recipients)
 
 
 def _check_and_rollback(
@@ -135,8 +142,9 @@ def _check_and_rollback(
         outcome["rolled_back"] = rolled is not None
         if rolled is not None:
             outcome["restored_model_version_id"] = str(rolled[0].id)
-    if outcome.get("rolled_back"):
-        outcome["notified"] = notify_rollback(database, settings, org_id, outcome)
+            outcome["notified"] = queue_rollback_notices(
+                db, org_id, rolled_back_id=rolled[1].id, check=details
+            )
     return outcome
 
 

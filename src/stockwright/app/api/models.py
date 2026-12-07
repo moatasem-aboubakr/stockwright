@@ -1,11 +1,18 @@
-"""Model registry endpoints (ARCHITECTURE §5 Models): list versions, gated promotion, rollback and gate
-decisions."""
+"""Model registry endpoints (ARCHITECTURE §5 Models): list versions, the read-only gate preview, gated
+promotion (the admin's approval), rollback and gate decisions.
+
+Authorisation: the gate preview is a read (viewer or higher, or an API key with the ``read`` scope). It writes
+nothing, is a deterministic function of evidence those readers can already see (backtest summaries, models,
+gate decisions), and costs one bootstrap over at most (evaluation origins x SKUs) losses, bounded by
+GATE_BOOTSTRAP_RESAMPLES. Promotion and rollback stay admin or owner only.
+"""
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -68,6 +75,28 @@ class GateDecisionView(BaseModel):
     created_at: datetime
 
 
+class GatePreviewView(BaseModel):
+    """What the gate would decide if an admin promoted the candidate now; nothing is recorded."""
+
+    model_id: uuid.UUID
+    champion_id: uuid.UUID | None
+    reference: Literal["champion", "benchmark"]
+    look: int
+    statistic: float | None
+    p_value: float | None
+    alpha_k: float
+    ci_low: float | None
+    ci_high: float | None
+    n_origins: int
+    outcome: GateOutcome
+    would_promote: bool
+    recorded: Literal[False] = False
+
+
+def _finite(value: float) -> float | None:
+    return value if math.isfinite(value) else None
+
+
 class PromotionResult(BaseModel):
     decision: GateDecisionView
     model: ModelView
@@ -88,6 +117,28 @@ def _decision(db: DbDep, decision: GateDecision) -> GateDecisionView:
 def list_models(access: ReadAccess, db: DbDep, offset: Offset = 0, limit: Limit = 50) -> Page[ModelView]:
     rows, total = registry.list_models(db, access.org_id, offset=offset, limit=limit)
     return Page[ModelView](items=[ModelView.of(m) for m in rows], total=total, offset=offset, limit=limit)
+
+
+@router.get("/orgs/{org_id}/models/{model_id}/gate-preview", response_model=GatePreviewView)
+def gate_preview(
+    model_id: uuid.UUID, access: ReadAccess, db: DbDep, settings: SettingsDep
+) -> GatePreviewView:
+    gate = registry.gate_preview(db, settings, access.org_id, model_id)
+    result = gate.result
+    return GatePreviewView(
+        model_id=gate.candidate.id,
+        champion_id=gate.champion_id,
+        reference=gate.reference,
+        look=gate.look,
+        statistic=_finite(result.statistic),
+        p_value=_finite(result.p_value),
+        alpha_k=result.alpha_k,
+        ci_low=_finite(result.ci[0]),
+        ci_high=_finite(result.ci[1]),
+        n_origins=result.n_origins,
+        outcome=GateOutcome(result.decision),
+        would_promote=result.decision == GateOutcome.PROMOTE.value,
+    )
 
 
 @router.post("/orgs/{org_id}/models/{model_id}/promote", response_model=PromotionResult)

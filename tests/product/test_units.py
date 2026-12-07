@@ -192,9 +192,11 @@ def test_protocol_bounds_and_origins() -> None:
     settings = Settings(environment="test", backtest_families=("naive", "moving_average"))
     protocol = backtests.protocol_for(settings, None)
     assert protocol.families == ("naive", "moving_average")
-    assert protocol.required_weeks == 8 + 16 + 13
+    # warm-up 4 + selection 6 + held-out evaluation 12 origins, horizon 8, 13 weeks of minimum history
+    assert (protocol.warmup_origins, protocol.selection_origins, protocol.scored_origins) == (4, 6, 12)
+    assert protocol.required_weeks == 8 + 22 + 13
     origins = backtests.select_origins(pd.Timestamp("2026-06-29"), protocol)
-    assert len(origins) == 16
+    assert len(origins) == 22
     assert origins[-1] == pd.Timestamp("2026-05-04")
     assert all((b - a).days == 7 for a, b in itertools.pairwise(origins))
     with pytest.raises(Exception, match="Unavailable model families"):

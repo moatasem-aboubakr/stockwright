@@ -1,11 +1,22 @@
 """Backtests: "proof before purchase" (ARCHITECTURE §5 Backtests, §6 ``backtest``; PRD FR-6).
 
-The in-app protocol is a bounded version of PREREGISTRATION §3: the last ``warmup + scored`` weekly origins
-whose full horizon is observed, horizon 8, LightGBM refit every 4 origins and local models at every origin,
-conformal calibration (``mondrian``) from the last 8 earlier origins. Only the ``scored`` origins enter the
-metrics; the warm-up origins exist so that every scored origin has calibration residuals.
+The in-app protocol is a bounded version of PREREGISTRATION §3: the last ``warmup + selection + scored``
+weekly origins whose full horizon is observed, horizon 8, LightGBM refit every 4 origins and local models at
+every origin, conformal calibration (``mondrian``) from the last 8 earlier origins. The origins form three
+consecutive windows:
 
-For the best calibrated family the job also replays the decision (PREREGISTRATION §7, lost sales, R = 1):
+* **warm-up** origins exist only so that later origins have calibration residuals; they are never scored;
+* **selection** origins choose the family: the candidate with the lowest mean SQL wins, counting only the
+  forecast weeks observed by the first evaluation origin (``week <= evaluation_origins[0]``), so no week the
+  evaluation window scores influences the choice;
+* **evaluation** (``scored``) origins are held out: every reported metric (headline, family table, per-class
+  breakdown, decision replay) and the per-origin losses the promotion gate tests come from them only.
+
+The calibration variant is fixed (``mondrian``), so the family is the only choice made on the data. The gate
+needs at least ``2 * GATE_BLOCK`` evaluation origins to run at all, and with the default block of 3 it can
+practically promote only from 9 origins on (ADR-0006, ADR-0013).
+
+For the selected calibrated family the job also replays the decision (PREREGISTRATION §7, lost sales, R = 1):
 the calibrated (R, S) policy over a sweep of service levels against the merchant's N-weeks rule over a
 sweep of N, on the same weeks, lead times and SKUs, and compares them at matched inventory. Intervals are
 SKU bootstraps (fill rate, inventory, loss) and Clopper-Pearson (coverage). Money and lead-time figures that
@@ -53,6 +64,7 @@ from stockwright.app.services import audit
 from stockwright.app.services.access import OrgAccess
 from stockwright.app.services.billing import Entitlement, check_entitlement, record_usage
 from stockwright.app.services.jobs import enqueue
+from stockwright.app.services.members import lock_org
 from stockwright.app.services.panel import (
     SupplyInputs,
     history_matrix,
@@ -94,6 +106,10 @@ FAN_LEVELS: Final[tuple[float, ...]] = (0.025, 0.1, 0.5, 0.9, 0.975)
 RHO_LOOKBACK_WEEKS: Final[int] = 52
 EVALUATION_FILE: Final[str] = "evaluation/losses.parquet"
 CODE_VERSION: Final[str] = f"stockwright {stockwright.__version__}"
+SELECTION_RULE: Final[str] = (
+    "lowest mean SQL over the selection origins, counting only forecast weeks observed by the first "
+    "evaluation origin; metrics and gate evidence come from the evaluation origins only"
+)
 
 
 # --- summary schema (stored as JSON, served by the API) -------------------------------------------------
@@ -114,8 +130,16 @@ class DataSummary(BaseModel):
     panel_end: date
     weeks: int
     origins: list[date]
+    # The held-out evaluation window: every reported metric and the gate's evidence (kept under its original
+    # name for API compatibility; ``evaluation_origins`` repeats it).
     scored_origins: list[date]
     horizon: int
+    # Origins whose forecasts chose the family (empty in summaries written before the split existed, when the
+    # family was chosen on the scored origins themselves).
+    selection_origins: list[date] = Field(default_factory=list)
+    evaluation_origins: list[date] = Field(default_factory=list)
+    # The last target week whose actual the selection used (the first evaluation origin).
+    selection_cutoff: date | None = None
 
 
 Role = Literal["candidate", "benchmark", "champion"]
@@ -136,6 +160,8 @@ class FamilyRow(BaseModel):
     n_skus: int
     fit_seconds: float
     predict_seconds: float
+    # Mean SQL over the selection window (candidates only; the family with the lowest value was chosen).
+    selection_sql: float | None = None
 
 
 class ClassRow(BaseModel):
@@ -147,6 +173,8 @@ class ClassRow(BaseModel):
 
 
 class Headline(BaseModel):
+    """Held-out figures of the selected family (evaluation origins only)."""
+
     best_model: str
     calibration: str
     benchmark: str
@@ -229,8 +257,9 @@ class BacktestSummary(BaseModel):
 @dataclass(frozen=True)
 class Protocol:
     families: tuple[str, ...]
-    scored_origins: int
+    scored_origins: int  # the held-out evaluation window
     warmup_origins: int
+    selection_origins: int = 6
     horizon: int = HORIZON
     min_history_weeks: int = 13
     min_nonzero_weeks: int = 3
@@ -242,7 +271,7 @@ class Protocol:
 
     @property
     def n_origins(self) -> int:
-        return self.warmup_origins + self.scored_origins
+        return self.warmup_origins + self.selection_origins + self.scored_origins
 
     @property
     def required_weeks(self) -> int:
@@ -253,7 +282,10 @@ class Protocol:
         return {
             "families": list(self.families),
             "scored_origins": self.scored_origins,
+            "evaluation_origins": self.scored_origins,
+            "selection_origins": self.selection_origins,
             "warmup_origins": self.warmup_origins,
+            "selection_rule": SELECTION_RULE,
             "horizon": self.horizon,
             "calibration": CALIBRATION,
             "calibration_window": CALIBRATION_WINDOW,
@@ -274,6 +306,8 @@ class Protocol:
             families=tuple(config["families"]),
             scored_origins=int(config["scored_origins"]),
             warmup_origins=int(config["warmup_origins"]),
+            # Backtests queued before the selection window existed run with the current setting.
+            selection_origins=int(config.get("selection_origins", settings.backtest_selection_origins)),
             horizon=int(config.get("horizon", HORIZON)),
             min_history_weeks=int(config["min_history_weeks"]),
             min_nonzero_weeks=int(config["min_nonzero_weeks"]),
@@ -304,6 +338,7 @@ def protocol_for(settings: Settings, families: Sequence[str] | None) -> Protocol
         families=chosen,
         scored_origins=settings.backtest_scored_origins,
         warmup_origins=settings.backtest_warmup_origins,
+        selection_origins=settings.backtest_selection_origins,
         min_history_weeks=settings.backtest_min_history_weeks,
         min_nonzero_weeks=settings.backtest_min_nonzero_weeks,
         bootstrap_resamples=settings.backtest_bootstrap_resamples,
@@ -476,6 +511,7 @@ class _Panel:
     panel: pd.DataFrame
     excluded: dict[str, int]
     origins: tuple[pd.Timestamp, ...]
+    selection_origins: tuple[pd.Timestamp, ...]
     scored_origins: tuple[pd.Timestamp, ...]
     start: pd.Timestamp
     end: pd.Timestamp
@@ -493,29 +529,49 @@ def _prepare(demand: pd.DataFrame, protocol: Protocol) -> _Panel:
         )
     origins = select_origins(panel_end, protocol)
     scored_origins = origins[-protocol.scored_origins :]
+    first_scored = len(origins) - protocol.scored_origins
+    selection_origins = origins[first_scored - protocol.selection_origins : first_scored]
     panel, excluded = eligible_panel(demand, origins[0], protocol)
     if panel.empty:
         raise InsufficientHistoryError("no SKU has enough history and sales before the first backtest origin")
-    return _Panel(panel, excluded, origins, scored_origins, panel_start, panel_end, weeks)
+    return _Panel(panel, excluded, origins, selection_origins, scored_origins, panel_start, panel_end, weeks)
 
 
-def _select_best(calibrated: pd.DataFrame, roles: dict[str, Role]) -> tuple[dict[str, pd.Series], str, str]:
-    """Per-SKU losses of every model, the best candidate (lowest mean SQL) and the benchmark it is
+def selection_rows(
+    calibrated: pd.DataFrame,
+    selection_origins: tuple[pd.Timestamp, ...],
+    evaluation_origins: tuple[pd.Timestamp, ...],
+) -> pd.DataFrame:
+    """Forecast rows the family is chosen on: selection origins, target weeks observed by the first evaluation
+    origin (so the choice never sees an actual that the evaluation window scores)."""
+    cutoff = evaluation_origins[0]
+    keep = calibrated["origin"].isin(selection_origins) & (calibrated["week"] <= cutoff)
+    return calibrated.loc[keep].reset_index(drop=True)
+
+
+def _select_best(selection: pd.DataFrame, roles: dict[str, Role]) -> tuple[dict[str, float | None], str, str]:
+    """Mean selection-window SQL of every candidate, the best one (lowest mean SQL) and the benchmark it is
     compared with."""
-    per_sku = {str(label): sku_losses(frame) for label, frame in calibrated.groupby("model", sort=True)}
+    per_sku = {str(label): sku_losses(frame) for label, frame in selection.groupby("model", sort=True)}
     candidates = [label for label, role in roles.items() if role == "candidate" and label in per_sku]
     if not candidates:
         raise ValueError("every chosen model family was unavailable")
-    sql_by_model = {label: float(np.nanmean(per_sku[label].to_numpy())) for label in candidates}
+    with np.errstate(all="ignore"):
+        sql_by_model = {label: float(np.nanmean(per_sku[label].to_numpy())) for label in candidates}
     finite = {label: value for label, value in sql_by_model.items() if np.isfinite(value)}
     if not finite:
-        raise ValueError("no SKU has a defined loss scale (every series is constant)")
+        raise ValueError("no SKU has a defined loss scale in the selection window (every series is constant)")
     best = min(finite, key=lambda label: (finite[label], label))
-    return per_sku, best, BENCHMARK if best != BENCHMARK else FALLBACK_BENCHMARK
+    reported: dict[str, float | None] = {label: finite.get(label) for label in candidates}
+    return reported, best, BENCHMARK if best != BENCHMARK else FALLBACK_BENCHMARK
 
 
 def _model_metrics(
-    headline: Headline, benchmark: str, scored_origins: tuple[pd.Timestamp, ...], best_rows: pd.DataFrame
+    headline: Headline,
+    benchmark: str,
+    selection_origins: tuple[pd.Timestamp, ...],
+    scored_origins: tuple[pd.Timestamp, ...],
+    best_rows: pd.DataFrame,
 ) -> dict[str, Any]:
     metrics = {
         "sql": headline.sql.estimate,
@@ -527,6 +583,15 @@ def _model_metrics(
         "benchmark": benchmark,
         "calibration": CALIBRATION,
         "scored_origins": [scored_origins[0].date().isoformat(), scored_origins[-1].date().isoformat()],
+        "evaluation_origins": [
+            scored_origins[0].date().isoformat(),
+            scored_origins[-1].date().isoformat(),
+        ],
+        "selection_origins": (
+            [selection_origins[0].date().isoformat(), selection_origins[-1].date().isoformat()]
+            if selection_origins
+            else []
+        ),
         "n_skus": int(best_rows["sku"].nunique()),
     }
     safe: dict[str, Any] = json_safe(metrics)
@@ -542,6 +607,7 @@ def compute_backtest(
     """Run the protocol on one tenant's Demand frame (pure computation; writes only to a temp directory)."""
     prepared = _prepare(demand, protocol)
     panel, origins, scored_origins = prepared.panel, prepared.origins, prepared.scored_origins
+    selection_origins = prepared.selection_origins
     specs, roles, families = _model_specs(protocol, champion)
     config = BacktestConfig(
         models=tuple(specs),
@@ -554,22 +620,33 @@ def compute_backtest(
         seed=protocol.seed,
     )
     result = run_backtest(panel, config, registry=MODEL_REGISTRY)
-    calibrated = result.calibrated[CALIBRATION]
-    calibrated = calibrated.loc[calibrated["origin"].isin(scored_origins)].reset_index(drop=True)
+    all_calibrated = result.calibrated[CALIBRATION]
+    # Held-out evaluation window: everything reported and the gate's evidence.
+    calibrated = all_calibrated.loc[all_calibrated["origin"].isin(scored_origins)].reset_index(drop=True)
     uncalibrated = result.calibrated["none"]
     uncalibrated = uncalibrated.loc[uncalibrated["origin"].isin(scored_origins)].reset_index(drop=True)
     if calibrated.empty:
         raise ValueError("no model produced calibrated forecasts")
 
+    selection = selection_rows(all_calibrated, selection_origins, scored_origins)
+    selection_sql, best, benchmark = _select_best(selection, roles)
     table = summarise(calibrated, LEVELS)
     raw_table = summarise(uncalibrated, LEVELS)
-    per_sku, best, benchmark = _select_best(calibrated, roles)
+    per_sku = {str(label): sku_losses(frame) for label, frame in calibrated.groupby("model", sort=True)}
+    if best not in per_sku:
+        raise ValueError(f"the selected family {best} produced no forecasts in the evaluation window")
     best_rows = calibrated.loc[calibrated["model"] == best]
     headline = _headline(
         best, benchmark, best_rows, uncalibrated=uncalibrated, per_sku=per_sku, protocol=protocol
     )
     family_rows = _family_rows(
-        table, raw_table, calibrated=calibrated, result=result, roles=roles, families=families
+        table,
+        raw_table,
+        calibrated=calibrated,
+        result=result,
+        roles=roles,
+        families=families,
+        selection_sql=selection_sql,
     )
     per_class = _per_class(table, best_rows, sorted(per_sku), best)
 
@@ -592,6 +669,9 @@ def compute_backtest(
             origins=[o.date() for o in origins],
             scored_origins=[o.date() for o in scored_origins],
             horizon=protocol.horizon,
+            selection_origins=[o.date() for o in selection_origins],
+            evaluation_origins=[o.date() for o in scored_origins],
+            selection_cutoff=scored_origins[0].date(),
         ),
         headline=headline,
         families=family_rows,
@@ -633,7 +713,7 @@ def compute_backtest(
         best_params=best_params,
         calibration=calibration,
         data_hash=data_hash(panel),
-        model_metrics=_model_metrics(headline, benchmark, scored_origins, best_rows),
+        model_metrics=_model_metrics(headline, benchmark, selection_origins, scored_origins, best_rows),
         model_dir=model_dir,
         detail_dir=detail_dir,
         workdir=workdir,
@@ -684,6 +764,7 @@ def _family_rows(
     result: BacktestResult,
     roles: dict[str, Role],
     families: dict[str, str],
+    selection_sql: dict[str, float | None],
 ) -> list[FamilyRow]:
     rows: list[FamilyRow] = []
     for label, role in roles.items():
@@ -706,6 +787,7 @@ def _family_rows(
                 n_skus=int(calibrated.loc[calibrated["model"] == label, "sku"].nunique()),
                 fit_seconds=round(timing.fit_seconds, 3),
                 predict_seconds=round(timing.predict_seconds, 3),
+                selection_sql=selection_sql.get(label),
             )
         )
     return rows
@@ -1189,12 +1271,19 @@ def current_champion(db: Session, org_id: uuid.UUID, *, lock: bool = False) -> M
     return db.scalars(query).one_or_none()
 
 
-def _mark_failed(database: Database, org_id: uuid.UUID, backtest_id: uuid.UUID, message: str) -> None:
+def _mark_failed(database: Database, org_id: uuid.UUID, backtest_id: uuid.UUID, message: str) -> bool:
+    """Record a deterministic failure. Returns False, writing nothing, when a concurrent copy of the job has
+    already succeeded (its data or available families differed): its result must not be overwritten."""
     with database.tenant_tx(org_id) as db:
-        backtest = db.get_one(Backtest, backtest_id)
+        backtest = db.scalars(
+            select(Backtest).where(Backtest.org_id == org_id, Backtest.id == backtest_id).with_for_update()
+        ).one()
+        if backtest.status == BacktestStatus.SUCCEEDED.value:
+            return False
         backtest.status = BacktestStatus.FAILED.value
         backtest.summary = {"error": message[:2000]}
         backtest.finished_at = utcnow()
+        return True
 
 
 class BacktestFailedError(Exception):
@@ -1226,7 +1315,8 @@ def run_backtest_job(
     try:
         computation = compute_backtest(demand, supply, protocol, champion)
     except ValueError as exc:
-        _mark_failed(database, org_id, backtest_id, str(exc))
+        if not _mark_failed(database, org_id, backtest_id, str(exc)):
+            return {"backtest_id": str(backtest_id), "already_finished": True}
         raise BacktestFailedError(str(exc)) from exc
     try:
         root = org_root(settings, org_id)
@@ -1236,7 +1326,14 @@ def run_backtest_job(
         computation.cleanup()
 
     with database.tenant_tx(org_id) as db:
-        backtest = db.get_one(Backtest, backtest_id)
+        # Re-checked under the row lock: a copy of this job that ran concurrently (the job was reaped while
+        # its first worker was still computing, or that worker's orphaned child finished) may have finished
+        # first. Writing again would add a second candidate and overwrite the summary.
+        backtest = db.scalars(
+            select(Backtest).where(Backtest.org_id == org_id, Backtest.id == backtest_id).with_for_update()
+        ).one()
+        if backtest.status == BacktestStatus.SUCCEEDED.value:
+            return {"backtest_id": str(backtest_id), "already_finished": True}
         version = ModelVersion(
             org_id=org_id,
             family=computation.best_family,
@@ -1288,7 +1385,12 @@ def panel_weeks(db: Session, org_id: uuid.UUID) -> int:
 def request_backtest(
     db: Session, settings: Settings, access: OrgAccess, *, families: Sequence[str] | None, now: datetime
 ) -> Backtest:
+    """Queue a backtest. The organisation row is locked first (the same lock promotions, rollbacks and the
+    cycle take), so two simultaneous requests are serialised: the second sees the first's queued job
+    (``backtest_in_progress``) and its metered usage (the monthly entitlement), instead of both passing the
+    checks before either commits."""
     protocol = protocol_for(settings, families)
+    lock_org(db, access.org_id)
     weeks = panel_weeks(db, access.org_id)
     if weeks < protocol.required_weeks:
         raise ConflictError(

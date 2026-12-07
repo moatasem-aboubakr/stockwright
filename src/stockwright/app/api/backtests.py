@@ -101,9 +101,8 @@ def _view(backtest: Backtest, job: Job | None, *, full: bool) -> BacktestView:
 def request_backtest(
     access: AnalystAccess, db: DbDep, settings: SettingsDep, now: NowDep, body: BacktestRequest | None = None
 ) -> BacktestView:
-    backtest = backtests.request_backtest(
-        db, settings, access, families=body.families if body else None, now=now
-    )
+    requested = body.families if body is not None else None
+    backtest = backtests.request_backtest(db, settings, access, families=requested, now=now)
     db.flush()
     db.refresh(backtest)
     return _view(backtest, None, full=False)

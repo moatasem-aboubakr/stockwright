@@ -4,7 +4,14 @@ Scoring: once the actual demand of a target week is known, the forecasts made fo
 ``monitor_points`` (one row per model version and target week): 80 % and 95 % central-interval coverage over
 SKUs, mean scaled quantile loss (scaled per SKU by the one-step naive error up to the run's origin) and the
 number of SKUs. When several runs of a version forecast the same week, the most recent one (the smallest
-horizon) is scored, so the series is the one-step-ahead view whenever the cycle runs weekly.
+horizon) is scored, so the series is the one-step-ahead view whenever the cycle runs weekly. Known closure
+weeks (``demand_weekly.closed``: no order line at all that week) are excluded from coverage and loss: their
+zero actual says the shop was shut, not that demand fell outside the interval. A week in which every SKU was
+closed is still recorded (``n = 0``, no coverage) so it is not re-scored, and the breach rule skips it.
+
+Events: the overview lists model events (promotion, rollback, corrupt artifact, breach) for every reader as a
+sanitised summary (action, time, model ids, outcome or reason from a fixed vocabulary). Free-text details
+such as artifact verification errors stay in the admin-only audit log.
 
 Breach rule (pre-defined, ADR-0005): over the last ``MONITOR_WINDOW_WEEKS`` (default 4) scored weeks of the
 champion, pool the SKU-weeks: k covered out of n. The champion breaches when the one-sided
@@ -50,6 +57,52 @@ EVENT_ACTIONS: Final[tuple[str, ...]] = (
     "model.artifact_corrupt",
     "monitoring.breach",
 )
+# The only detail values readers see: anything else in an audit entry stays in the admin audit log.
+ROLLBACK_REASONS: Final[frozenset[str]] = frozenset({"manual", "coverage_breach"})
+EVENT_OUTCOMES: Final[dict[str, str]] = {
+    "model.promoted": "promoted",
+    "model.rolled_back": "rolled_back",
+    "model.artifact_corrupt": "artifact_failed_verification",
+    "monitoring.breach": "coverage_breach",
+}
+
+
+def _uuid_or_none(value: Any) -> str | None:
+    try:
+        return str(uuid.UUID(str(value))) if value is not None else None
+    except ValueError:
+        return None
+
+
+def sanitised_event(entry: AuditLog) -> dict[str, Any]:
+    """A model event as readers see it: no free text from the audit entry's details."""
+    details = entry.details if isinstance(entry.details, dict) else {}
+    model_id = _uuid_or_none(entry.target_id)
+    previous: str | None = None
+    restored: str | None = None
+    reason: str | None = None
+    if entry.action == "model.rolled_back":
+        model_id = _uuid_or_none(details.get("from")) or model_id
+        restored = _uuid_or_none(details.get("to"))
+        raw_reason = details.get("reason")
+        reason = raw_reason if isinstance(raw_reason, str) and raw_reason in ROLLBACK_REASONS else None
+    elif entry.action == "model.promoted":
+        previous = _uuid_or_none(details.get("champion_id"))
+    safe: dict[str, str] = {}
+    if reason is not None:
+        safe["reason"] = reason
+    return {
+        "created_at": entry.created_at,
+        "action": entry.action,
+        "target_id": model_id,
+        "model_version_id": model_id,
+        "previous_champion_id": previous,
+        "restored_model_version_id": restored,
+        "outcome": EVENT_OUTCOMES.get(entry.action),
+        "reason": reason,
+        # Kept for clients of the earlier response shape; only whitelisted keys, never free text.
+        "details": safe,
+    }
 
 
 @dataclass(frozen=True)
@@ -93,7 +146,7 @@ def _scored_frame(values: pd.DataFrame, demand: pd.DataFrame) -> pd.DataFrame:
     latest = values.sort_values("origin").groupby(["sku", "week"], sort=False).tail(1)
     quantiles = pd.DataFrame(latest["quantiles"].to_list(), columns=level_cols(LEVELS), index=latest.index)
     frame = pd.concat([latest.drop(columns=["quantiles"]), quantiles], axis=1)
-    frame = frame.merge(demand.loc[:, ["sku", "week", "y"]], on=["sku", "week"], how="inner")
+    frame = frame.merge(demand.loc[:, ["sku", "week", "y", "closed"]], on=["sku", "week"], how="inner")
     scales = []
     for origin in frame["origin"].unique():
         scale = metric_scale(demand, pd.Timestamp(origin)).rename("scale").reset_index()
@@ -154,7 +207,10 @@ def score_forecasts(db: Session, org_id: uuid.UUID) -> int:
     return added
 
 
-def _point(group: pd.DataFrame) -> dict[str, Any]:
+def _point(frame: pd.DataFrame) -> dict[str, Any]:
+    group = frame.loc[~frame["closed"].astype(bool)]
+    if group.empty:  # every SKU was closed that week: nothing to score, but mark the week as handled
+        return {"coverage80": None, "coverage95": None, "sql": None, "n": 0}
     y = group["y"].to_numpy(dtype=np.float64)
     low80, high80 = (group[c].to_numpy(dtype=np.float64) for c in level_cols((0.1, 0.9)))
     low95, high95 = (group[c].to_numpy(dtype=np.float64) for c in level_cols((0.025, 0.975)))
@@ -269,15 +325,7 @@ def overview(
             "current": asdict(current) if current else None,
             "series": series,
             "breaches": breaches,
-            "events": [
-                {
-                    "created_at": e.created_at,
-                    "action": e.action,
-                    "target_id": e.target_id,
-                    "details": e.details,
-                }
-                for e in events
-            ],
+            "events": [sanitised_event(e) for e in events],
         }
     )
     return view

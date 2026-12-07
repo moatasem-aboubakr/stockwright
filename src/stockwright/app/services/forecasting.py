@@ -29,6 +29,7 @@ from stockwright.app.services.access import OrgAccess
 from stockwright.app.services.backtests import current_champion, panel_weeks
 from stockwright.app.services.billing import record_usage
 from stockwright.app.services.jobs import active_job, enqueue
+from stockwright.app.services.members import lock_org
 from stockwright.app.services.panel import load_demand
 from stockwright.app.storage import org_root
 from stockwright.ml.artifacts import ArtifactError, ArtifactStore
@@ -68,6 +69,9 @@ class ChampionSnapshot:
 
 
 def request_forecast(db: Session, access: OrgAccess, *, now: Any) -> Job:
+    # The organisation row lock serialises simultaneous requests, so the second one sees the first's queued
+    # job instead of both passing the "no active forecast" check before either commits.
+    lock_org(db, access.org_id)
     champion = current_champion(db, access.org_id)
     if champion is None:
         raise ConflictError("no_champion", "Promote a model to champion before forecasting.")

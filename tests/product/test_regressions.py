@@ -114,9 +114,9 @@ def test_order_ingest_rechecks_duplicates_stored_by_a_concurrent_ingest(
     real = uploads.ingest_reference
     calls: list[int] = []
 
-    def stale_then_real(db: Any, org: uuid.UUID) -> IngestReference:
+    def stale_then_real(db: Any, org: uuid.UUID, **restrict: Any) -> IngestReference:
         calls.append(1)
-        return stale if len(calls) == 1 else real(db, org)
+        return stale if len(calls) == 1 else real(db, org, **restrict)
 
     monkeypatch.setattr(uploads, "ingest_reference", stale_then_real)
     second = upload_and_ingest(platform, owner.browser, org_id, "orders", to_csv(overlap), filename="b.csv")

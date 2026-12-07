@@ -74,6 +74,16 @@ def test_worse_challenger_is_kept() -> None:
     assert result.ci[1] < 0.0
 
 
+def test_equal_block_means_bypass_the_two_block_floor() -> None:
+    # The documented exception to the small-T floor (gate.py docstring, ADR-0006): with every block mean equal
+    # there is nothing to bootstrap and the sign decides, so a constant improvement promotes even at T = 6.
+    for n_origins in (6, 7):
+        champion, challenger = np.full((n_origins, 2), 2.0), np.ones((n_origins, 2))
+        result = gate_test(champion, challenger, look=1, n_boot=500)
+        assert result.decision == "promote"
+        assert result.p_value == pytest.approx(1.0 / 501)
+
+
 def test_identical_models_are_never_promoted() -> None:
     a, _ = equal_arms(3)
     result = gate_test(a, a.copy(), look=1, n_boot=500)

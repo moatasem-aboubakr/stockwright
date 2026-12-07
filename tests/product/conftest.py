@@ -71,6 +71,7 @@ def settings(database: TestDatabase, encryption_key: str, state_dir: Path) -> Se
         upload_max_rows=MAX_ROWS,
         backtest_families=("naive", "seasonal_naive", "moving_average"),
         backtest_scored_origins=12,
+        backtest_selection_origins=4,
         backtest_warmup_origins=2,
         backtest_min_history_weeks=8,
         backtest_bootstrap_resamples=200,

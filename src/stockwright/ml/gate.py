@@ -87,11 +87,18 @@ def gate_test(
 
     A resample that draws the same block every time has no studentiser; its pivot is ``+-inf`` (0 when it
     reproduces the centre). This is deliberately conservative: each block is drawn ``k`` times with
-    probability ``(T - b + 1)**-k`` and at least one block mean exceeds the centre, so the p-value cannot fall
-    much below ``(T - b + 1)**-k``. With ``b = 3`` and only two blocks (``T <= 8``) that floor is at least
-    1/36, above ``alpha_1``, and the gate keeps the champion until more origins accumulate. Dropping those
-    resamples instead leaves a bootstrap distribution with a handful of support points that promotes an
-    equal challenger several times more often than ``alpha_k``.
+    probability ``(T - b + 1)**-k`` and at least one block mean exceeds the centre, so the *expected* p-value
+    is at least ``(T - b + 1)**-k``. The floor holds in expectation only; the realised p-value varies with the
+    ``n_boot`` resamples. With ``b = 3`` and two blocks per resample (``T = 6, 7, 8``) the expected floor is
+    1/16, 1/25 and 1/36. At ``T = 6, 7`` it is above ``alpha_1 = 0.025`` and the gate cannot promote. At
+    ``T = 8`` the floor (0.028) is barely above ``alpha_1``: with one block mean above the centre and
+    ``n_boot = 5000``, the smallest p-value over 300 seeds was 0.022, and 25 of the 300 seeds (8 %) promoted.
+    Promotions at ``T = 8`` are possible but rare. From ``T = 9`` (three blocks per resample, floor 1/343) the
+    gate can promote normally. The floor needs a block mean above the centre, so it does not cover the case
+    where every block mean is exactly equal (e.g. a constant loss difference): there is no variance to
+    bootstrap, the sign alone decides (``p = 1 / (1 + B)`` for a positive mean), and the gate promotes at any
+    ``T >= 2 * b``. Dropping the degenerate resamples instead leaves a bootstrap distribution with
+    a handful of support points that promotes an equal challenger several times more often than ``alpha_k``.
 
     Studentising matters at the handful of origins the gate sees: an unstudentised percentile bootstrap
     ignores the uncertainty of the variance itself and promotes far more often than ``alpha_k`` under the

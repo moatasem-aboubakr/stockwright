@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Literal
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from stockwright.app.api.deps import AnalystAccess, DbDep, SettingsDep
 from stockwright.app.api.jobs import JobView
@@ -61,10 +61,20 @@ class SeriesView(BaseModel):
 
 
 class EventView(BaseModel):
+    """A sanitised model event: the full entry (including error text) is in the admin-only audit log."""
+
     created_at: datetime
     action: str
     target_id: str | None
-    details: dict[str, Any]
+    model_version_id: uuid.UUID | None = None
+    previous_champion_id: uuid.UUID | None = None
+    restored_model_version_id: uuid.UUID | None = None
+    outcome: str | None = None
+    reason: Literal["manual", "coverage_breach"] | None = None
+    details: dict[str, str] = Field(
+        default_factory=dict,
+        description="Deprecated: only the whitelisted key 'reason' (same value as the reason field).",
+    )
 
 
 class MonitoringView(BaseModel):

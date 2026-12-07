@@ -2,12 +2,19 @@
 
 Promotion rules
 ---------------
-* Only a ``candidate`` (or ``shadow``) version can be promoted, by an admin or owner; the request is the human
-  approval and is recorded as ``approved_by`` when the gate lets the promotion through.
-* Evidence: the per-origin losses the backtest stored in the candidate's artifact. When the organisation has a
-  champion, the backtest replayed the champion's family and parameters on the same origins and SKUs, and the
-  gate pairs those losses with the candidate's. A candidate evaluated against a different champion (the
-  champion changed since its backtest) is refused with ``stale_evidence``.
+* Two steps (ADR-0006): ``gate_preview`` runs the gate on the stored evidence and returns what it would
+  decide without writing anything (no decision row, no stage change, no alpha spent). ``promote`` is the
+  human approval: an admin or owner asks for it, the gate is run again under the organisation lock on the
+  same evidence and seed (so the same numbers unless the champion changed or another candidate's decision
+  against the same champion used up the look in between, which lowers ``alpha_k``), the
+  decision is recorded, and ``approved_by`` is set when the gate lets the promotion through. The gate can
+  refuse a promotion an admin approves; an admin cannot promote a candidate the gate refuses.
+* Only a ``candidate`` (or ``shadow``) version can be promoted or previewed.
+* Evidence: the per-origin losses the backtest stored in the candidate's artifact, from the held-out
+  evaluation origins only (the family was chosen on earlier selection origins; services/backtests.py). When
+  the organisation has a champion, the backtest replayed the champion's family and parameters on the same
+  origins and SKUs, and the gate pairs those losses with the candidate's. A candidate evaluated against a
+  different champion (the champion changed since its backtest) is refused with ``stale_evidence``.
 * First champion: with no champion, the candidate is compared with the seasonal-naive benchmark (naive when
   the candidate is itself seasonal naive) from the same backtest. A model becomes the first champion only if
   it beats the benchmark under the same gate.
@@ -26,8 +33,9 @@ from __future__ import annotations
 
 import math
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -120,15 +128,28 @@ def _look(db: Session, org_id: uuid.UUID, champion_id: uuid.UUID | None) -> int:
     return int(db.scalar(query) or 0) + 1
 
 
-def promote(
-    db: Session, settings: Settings, access: OrgAccess, model_id: uuid.UUID, *, now: datetime
-) -> tuple[GateDecision, ModelVersion]:
-    # Promotions and rollbacks of one organisation are serialised on its row, so each sees the champion
-    # the previous one left behind.
-    lock_org(db, access.org_id)
-    bind_tenant(db, access.org_id)
-    champion = current_champion(db, access.org_id, lock=True)
-    candidate = get_model(db, access.org_id, model_id, lock=True)
+@dataclass(frozen=True)
+class GateEvaluation:
+    """The gate's verdict on a candidate's stored evidence, before anything is recorded."""
+
+    candidate: ModelVersion
+    champion: ModelVersion | None
+    reference: Literal["champion", "benchmark"]
+    look: int
+    result: GateResult
+
+    @property
+    def champion_id(self) -> uuid.UUID | None:
+        return self.champion.id if self.champion is not None else None
+
+
+def _evaluate(
+    db: Session, settings: Settings, org_id: uuid.UUID, model_id: uuid.UUID, *, lock: bool
+) -> GateEvaluation:
+    """Check that the candidate may be tested against the current champion and run the gate (no writes)."""
+    bind_tenant(db, org_id)
+    champion = current_champion(db, org_id, lock=lock)
+    candidate = get_model(db, org_id, model_id, lock=lock)
     if candidate.stage not in PROMOTABLE:
         raise ConflictError(
             "invalid_stage",
@@ -144,7 +165,7 @@ def promote(
         )
     previous = db.scalars(
         select(GateDecision).where(
-            GateDecision.org_id == access.org_id,
+            GateDecision.org_id == org_id,
             GateDecision.challenger_id == candidate.id,
             GateDecision.champion_id == champion_id if champion_id else GateDecision.champion_id.is_(None),
         )
@@ -156,9 +177,9 @@ def promote(
             details={"gate_decision_id": str(previous.id), "outcome": previous.outcome},
         )
 
-    evaluation = load_evaluation(settings, access.org_id, candidate)
-    reference = "champion" if champion is not None else "benchmark"
-    look = _look(db, access.org_id, champion_id)
+    evaluation = load_evaluation(settings, org_id, candidate)
+    reference: Literal["champion", "benchmark"] = "champion" if champion is not None else "benchmark"
+    look = _look(db, org_id, champion_id)
     loss_reference, loss_candidate = loss_matrices(evaluation, reference)
     if loss_reference.shape[0] == 0:
         result = GateResult(
@@ -179,12 +200,33 @@ def promote(
             n_boot=settings.gate_bootstrap_resamples,
             seed=SEED,
         )
+    return GateEvaluation(
+        candidate=candidate, champion=champion, reference=reference, look=look, result=result
+    )
+
+
+def gate_preview(db: Session, settings: Settings, org_id: uuid.UUID, model_id: uuid.UUID) -> GateEvaluation:
+    """What the gate would decide if the candidate were promoted now. Read-only: nothing is locked, recorded
+    or audited, and no alpha is spent (the look number is only consumed by a recorded decision)."""
+    return _evaluate(db, settings, org_id, model_id, lock=False)
+
+
+def promote(
+    db: Session, settings: Settings, access: OrgAccess, model_id: uuid.UUID, *, now: datetime
+) -> tuple[GateDecision, ModelVersion]:
+    """The admin's approval: re-run the gate under the organisation lock and record its decision."""
+    # Promotions and rollbacks of one organisation are serialised on its row, so each sees the champion
+    # the previous one left behind.
+    lock_org(db, access.org_id)
+    gate = _evaluate(db, settings, access.org_id, model_id, lock=True)
+    candidate, champion, result = gate.candidate, gate.champion, gate.result
+    champion_id = gate.champion_id
     promoted = result.decision == GateOutcome.PROMOTE.value
     decision = GateDecision(
         org_id=access.org_id,
         champion_id=champion_id,
         challenger_id=candidate.id,
-        look=look,
+        look=gate.look,
         statistic=_finite(result.statistic),
         p_value=_finite(result.p_value),
         alpha_k=result.alpha_k,
@@ -206,8 +248,8 @@ def promote(
     details: dict[str, Any] = {
         "outcome": result.decision,
         "champion_id": str(champion_id) if champion_id else None,
-        "reference": reference,
-        "look": look,
+        "reference": gate.reference,
+        "look": gate.look,
         "p_value": decision.p_value,
         "alpha_k": decision.alpha_k,
         "statistic": decision.statistic,
@@ -271,6 +313,10 @@ def rollback_champion(
 def rollback(
     db: Session, access: OrgAccess, model_id: uuid.UUID, *, now: datetime
 ) -> tuple[ModelVersion, ModelVersion]:
+    # Lock before reading the stage: otherwise a promotion committing between this check and the lock taken
+    # in rollback_champion would make this request roll back the newly promoted model instead of the one
+    # the admin asked for.
+    lock_org(db, access.org_id)
     model = get_model(db, access.org_id, model_id)
     if model.stage != ModelStage.CHAMPION.value:
         raise ConflictError(

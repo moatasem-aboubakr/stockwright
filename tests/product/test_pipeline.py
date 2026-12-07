@@ -82,6 +82,17 @@ def test_backtest_promotion_forecast_orders_and_breach_rollback(
     assert summary["data"]["skus"] == 16
     assert len(summary["data"]["scored_origins"]) == 12
     assert summary["data"]["scored_origins"][-1] == str(PANEL_START + timedelta(weeks=PANEL_WEEKS - 1 - 8))
+    # Selection window (4 origins) directly before the held-out evaluation window (12), after 2 warm-ups.
+    data = summary["data"]
+    assert data["evaluation_origins"] == data["scored_origins"]
+    assert len(data["selection_origins"]) == 4
+    assert data["origins"] == data["origins"][:2] + data["selection_origins"] + data["evaluation_origins"]
+    assert data["selection_cutoff"] == data["evaluation_origins"][0]
+    assert summary["protocol"]["selection_origins"] == 4
+    assert summary["protocol"]["evaluation_origins"] == 12
+    rows = {row["model"]: row for row in summary["families"]}
+    assert rows["moving_average"]["selection_sql"] is not None
+    assert rows["seasonal_naive"]["selection_sql"] is None  # benchmarks are not selected
     assert {row["model"]: row["role"] for row in summary["families"]} == {
         "moving_average": "candidate",
         "seasonal_naive": "benchmark",
@@ -124,9 +135,21 @@ def test_backtest_promotion_forecast_orders_and_breach_rollback(
     # No forecast without a champion; analysts cannot promote.
     assert error_code(analyst.browser.post(f"/api/v1/orgs/{org_id}/forecasts")) == "no_champion"
     assert error_code(promote(analyst, org_id, candidate_id)) == "forbidden"
+    # The read-only preview shows what the gate would decide; the admin's promote is the approval.
+    preview = analyst.browser.get(f"/api/v1/orgs/{org_id}/models/{candidate_id}/gate-preview")
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["outcome"] == "promote"
+    assert preview_body["would_promote"] is True
+    assert preview_body["recorded"] is False
+    assert preview_body["reference"] == "benchmark"
+    assert preview_body["n_origins"] == 12
+    assert owner.browser.get(f"/api/v1/orgs/{org_id}/gate-decisions").json()["total"] == 0
     promoted = promote(admin, org_id, candidate_id)
     assert promoted.status_code == 200, promoted.text
     gate = promoted.json()["decision"]
+    assert gate["p_value"] == pytest.approx(preview_body["p_value"])
+    assert gate["look"] == preview_body["look"]
     assert gate["outcome"] == "promote"
     assert gate["champion_id"] is None
     assert gate["look"] == 1
@@ -313,7 +336,7 @@ def test_backtest_promotion_forecast_orders_and_breach_rollback(
     )
     cycle = analyst.browser.post(f"/api/v1/orgs/{org_id}/cycles")
     assert cycle.status_code == 202, cycle.text
-    assert run_jobs(platform) == 1
+    assert run_jobs(platform) == 3  # the cycle, then the two rollback notices it queued (send_email)
     result = owner.browser.get(f"/api/v1/orgs/{org_id}/jobs/{cycle.json()['id']}").json()
     assert result["status"] == "succeeded", result
     outcome = result["result"]
@@ -321,7 +344,11 @@ def test_backtest_promotion_forecast_orders_and_breach_rollback(
     assert outcome["monitoring"]["breach"] is True
     assert outcome["monitoring"]["rolled_back"] is True
     assert outcome["monitoring"]["restored_model_version_id"] == champion_ma
-    assert outcome["monitoring"]["notified"] == 2  # owner and admin
+    assert outcome["monitoring"]["notified"] == 2  # owner and admin, queued as send_email jobs
+    notices_queued = owner_conn.execute(
+        "SELECT status, payload->>'template' FROM jobs WHERE org_id = %s AND kind = 'send_email'", (org_id,)
+    ).fetchall()
+    assert notices_queued == [("succeeded", "model_rolled_back")] * 2
     assert outcome["forecast"]["model_version_id"] == champion_ma
     assert "proposal_id" in outcome
     notices = outbox_messages(settings.email_outbox_dir, admin.email)
@@ -335,6 +362,10 @@ def test_backtest_promotion_forecast_orders_and_breach_rollback(
     assert all(p["coverage80"] < 0.5 for p in naive_series["points"])
     assert monitoring["breaches"][0]["model_version_id"] == naive_again
     assert {e["action"] for e in monitoring["events"]} >= {"model.rolled_back", "monitoring.breach"}
+    automatic = next(e for e in monitoring["events"] if e["action"] == "model.rolled_back")
+    assert automatic["reason"] == "coverage_breach"
+    assert automatic["model_version_id"] == naive_again
+    assert automatic["restored_model_version_id"] == champion_ma
     assert monitoring["rule"]["window_weeks"] == 4
     draft = owner.browser.get(f"/api/v1/orgs/{org_id}/order-proposals/{outcome['proposal_id']}").json()
     assert draft["status"] == "draft"

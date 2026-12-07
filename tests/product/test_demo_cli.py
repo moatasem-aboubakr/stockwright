@@ -91,6 +91,7 @@ def test_openapi_needs_no_database(
         "/api/v1/ingest/orders",
         "/api/v1/orgs/{org_id}/backtests/{backtest_id}/skus/{sku}",
         "/api/v1/orgs/{org_id}/models/{model_id}/promote",
+        "/api/v1/orgs/{org_id}/models/{model_id}/gate-preview",
         "/api/v1/orgs/{org_id}/forecasts/{run_id}/skus/{sku}",
         "/api/v1/orgs/{org_id}/order-proposals/{proposal_id}/export.csv",
         "/api/v1/orgs/{org_id}/monitoring",

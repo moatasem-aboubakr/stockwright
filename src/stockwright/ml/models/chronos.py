@@ -106,9 +106,12 @@ class _ChronosForecaster(Forecaster):
             except ImportError as exc:
                 raise ModelUnavailable(f"{self.name}: the tsfm extra is not installed ({exc})") from exc
             try:
-                directory = Path(
-                    snapshot_download(self.model_path, local_files_only=True, cache_dir=self.cache_dir)
-                )
+                # B615 (unpinned Hub download) does not apply: local_files_only=True only resolves the local
+                # cache and never contacts the Hub; when a weights revision is given it is checked against the
+                # resolved snapshot directory below.
+                repo, cache = self.model_path, self.cache_dir
+                cached = snapshot_download(repo, local_files_only=True, cache_dir=cache)  # nosec B615
+                directory = Path(cached)
             except OSError as exc:  # huggingface_hub's LocalEntryNotFoundError is an OSError
                 raise ModelUnavailable(
                     f"{self.name}: no cached weights for {self.model_path!r} ({exc})"
