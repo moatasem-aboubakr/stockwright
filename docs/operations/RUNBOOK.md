@@ -424,10 +424,11 @@ response; the steps are what the operator does.
 ### 9.8 Corrupt artifact
 - *Designed behaviour:* loading verifies the SHA-256 content address. A mismatch raises `ArtifactCorrupt` (a missing
   file `ArtifactNotFound`), the forecast job fails (a weekly cycle finishes its other steps and reports the failed
-  forecast in its job result, `forecast.error`), the champion stays in place and a `model.artifact_corrupt`
-  monitoring event is recorded.
+  forecast in its job result, `forecast.error`), the champion stays in place, a `model.artifact_corrupt`
+  monitoring event is recorded and the worker logs the warning `champion artifact failed verification` with
+  the organisation and model ids (OBSERVABILITY query 4.5 lists recent ones).
 - *Do:* this is disk corruption or tampering, never a normal state. Identify the organisation and model from the
-  failed job. Check the host's disk health (`dmesg`, SMART). Restore that organisation's file from the most recent
+  warning or query 4.5. Check the host's disk health (`dmesg`, SMART). Restore that organisation's file from the most recent
   backup that contains it: extract `artifacts.tar.gz` to a scratch directory, verify the file's SHA-256 against its
   name, and copy it back into `/var/stockwright/artifacts/orgs/<org_id>/` in the data volume. If no good copy
   exists, an admin can retrain: run a new backtest and promote a new champion. Treat repeated corruption as a

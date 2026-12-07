@@ -258,7 +258,8 @@ counted from the process logs:
   - No load or volumetric denial-of-service testing was done.
   - Worst-case worker memory under the configured upload caps (1,000,000 rows × 64 columns within 200 MiB
     decompressed) was not measured.
-  - Proposal cost was measured only on 42 SKUs (SEC-08).
+  - Proposal cost was measured on 42 SKUs here and at 1,000 SKUs by the benchmarks (about 0.7 to 0.9 s per
+    request); the 5,000- and 20,000-SKU plan limits were not measured (SEC-08).
 - **Timing:** Enumeration timing was measured from one client on localhost, with 20 pairs (live probe) and
   8 pairs (committed test). A remote attacker sees more noise, but also many more samples. The argon2
   parameters were the defaults.

@@ -71,7 +71,8 @@ the alert protects, not a contractual commitment.
 |---|---|---|---|---|
 | API not ready | `api` container health is `unhealthy`, or an external probe of `https://<host>/api/v1/readyz` fails | 2 min | page | RUNBOOK 9.1 / 9.13 |
 | API error rate (SLO: 99.5% of requests not 5xx) | `sum(rate(stockwright_http_requests_total{status=~"5.."}[5m])) / sum(rate(stockwright_http_requests_total[5m])) > 0.02` | 10 min | page | RUNBOOK 9.1 |
-| Database unavailable responses | `sum(rate(stockwright_http_requests_total{status="503"}[5m])) > 0` | 5 min | page | RUNBOOK 9.1 |
+| Database unavailable responses | `sum(rate(stockwright_http_requests_total{status="503",route!="/api/v1/readyz",route!~".*/(billing\|uploads\|ingest).*"}[5m])) > 0` | 5 min | page | RUNBOOK 9.1 |
+| Upload storage errors | `sum(rate(stockwright_http_requests_total{status="503",route=~".*/(uploads\|ingest).*"}[5m])) > 0` | 5 min | page | RUNBOOK 9.14, then 9.1 |
 | API latency (SLO: p95 below 1 s outside uploads and ingest) | `histogram_quantile(0.95, sum by (le) (rate(stockwright_http_request_duration_seconds_bucket{route!~".*/(uploads\|ingest).*"}[5m]))) > 1` | 15 min | ticket | RUNBOOK 9.1, 7 |
 | Sign-in abuse | `sum(rate(stockwright_http_requests_total{route=~"/api/v1/auth/.*",status="429"}[5m])) > 1` | 10 min | ticket | RUNBOOK 9.15 |
 | Worker unhealthy | `worker` container health is `unhealthy` or the container restarts more than 3 times in 15 min | 5 min | page | RUNBOOK 9.2 |
@@ -80,10 +81,17 @@ the alert protects, not a contractual commitment.
 | Job timeouts | failed jobs whose error starts with `timeout:` (query 4.2) | immediate | ticket | RUNBOOK 9.5 |
 | Stale heartbeats | running jobs with `heartbeat_at` older than 5 min (query 4.3); the reaper should have re-queued them within 2 | 5 min | page | RUNBOOK 9.2 |
 | Coverage breach / automatic rollback | a rollback audit entry, or a champion whose recent 80% coverage is below the breach threshold (query 4.4) | immediate | ticket | RUNBOOK 9.9 |
-| Corrupt artifact | log line with `ArtifactCorrupt`, or a `forecast` / `weekly_cycle` job failed with it | immediate | page | RUNBOOK 9.8 |
+| Corrupt artifact | WARNING log line `champion artifact failed verification` (logger `stockwright.app.services.forecasting`), or a new `model.artifact_corrupt` audit entry (query 4.5) | immediate | page | RUNBOOK 9.8 |
 | Backup stale | newest finished backup older than 26 h | 1 h | page | RUNBOOK 6 |
 | Disk | Docker volume filesystem above 80% | 30 min | ticket | RUNBOOK 9.14 |
 | Certificate | TLS certificate of the public origin expires within 14 days | daily | ticket | TLS terminator |
+
+The HTTP metrics carry no error code, so 503s are told apart by route: `readyz` answers 503 for an unreachable
+database and for `migrations_pending` (both covered by "API not ready"); billing routes answer 503
+`billing_unavailable` when Stripe is not configured, which is configuration, not an incident; upload and ingest
+routes also answer 503 `storage_unavailable` when the artifact volume is full or unwritable. A corrupt artifact
+fails the forecast job, but the weekly cycle reports it in its result and still succeeds, so the alert uses the
+warning and the audit entry that both paths write, not job failures.
 
 Backup freshness check, for cron or a node-exporter textfile collector:
 
@@ -148,6 +156,15 @@ The application's breach rule (`STOCKWRIGHT_MONITOR_WINDOW_WEEKS`, `STOCKWRIGHT_
 `STOCKWRIGHT_MONITOR_MIN_OBSERVATIONS`) decides the automatic rollback. This query is an operator view, not a
 second implementation of the rule. Per-organisation views are in the app (Models, Monitoring) and in
 `GET /api/v1/orgs/{org_id}/monitoring`.
+
+### 4.5 Champion artifacts that failed verification
+
+```sql
+SELECT created_at, org_id, target_id AS model_version_id, details->>'error' AS error
+FROM audit_log
+WHERE action = 'model.artifact_corrupt' AND created_at > now() - interval '1 day'
+ORDER BY created_at DESC;
+```
 
 ## 5. Logs
 

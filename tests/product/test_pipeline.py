@@ -444,6 +444,7 @@ def test_corrupt_champion_artifact_fails_the_forecast_and_keeps_the_champion(
     settings: Settings,
     make_account: Callable[..., Account],
     make_org: Callable[..., uuid.UUID],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     owner = make_account("owner")
     org_id = make_org(owner)
@@ -468,3 +469,7 @@ def test_corrupt_champion_artifact_fails_the_forecast_and_keeps_the_champion(
     assert (
         error_code(owner.browser.get(f"/api/v1/orgs/{org_id}/forecasts/latest")) == "forecast_run_not_found"
     )
+    # The stable warning the OBSERVABILITY alert matches (the job error names no exception class).
+    warnings = [r for r in caplog.records if r.getMessage() == forecasting.ARTIFACT_FAILED_MESSAGE]
+    assert len(warnings) == 1
+    assert warnings[0].levelname == "WARNING"

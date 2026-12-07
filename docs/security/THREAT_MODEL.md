@@ -81,8 +81,9 @@ Test paths are relative to `tests/`.
   rely on application filtering (ISSUES.md SEC-07; tested by AUTHZ-02, AUTHZ-03 and RLS-01 to RLS-07).
 - TOTP is phishable. WebAuthn is not implemented.
 - Rate limits live in Postgres. A large distributed attack needs an upstream WAF or CDN.
-- `POST /order-proposals` computes the proposal inside the request and has no per-organisation rate limit;
-  cost was measured only on a 42-SKU tenant (ISSUES.md SEC-08).
+- `POST /order-proposals` computes the proposal inside the request and has no per-organisation rate limit. It
+  took about 0.7 to 0.9 s per request at 1,000 SKUs and was not measured at the 5,000- and 20,000-SKU plan
+  limits (ISSUES.md SEC-08, open).
 - Requests carrying an `Authorization` header skip the Origin check; this relies on browsers never attaching
   that header cross-site without a CORS preflight (no CORS is granted), and the session cookie still needs its
   CSRF token on such requests (ISSUES.md SEC-11).

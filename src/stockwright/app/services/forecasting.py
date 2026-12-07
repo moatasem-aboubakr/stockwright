@@ -10,6 +10,7 @@ the origin (their fit only records the cutoff; they estimate per series at predi
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -37,6 +38,10 @@ from stockwright.ml.calibration import Calibrator, normalising_scale
 from stockwright.ml.constants import HORIZON, LEVELS, quantile_matrix
 from stockwright.ml.data.classify import classify
 from stockwright.ml.models import load_model
+
+logger = logging.getLogger(__name__)
+# Message of the warning logged when a champion's stored model fails verification (OBSERVABILITY alert).
+ARTIFACT_FAILED_MESSAGE: Final[str] = "champion artifact failed verification"
 
 HISTORY_WEEKS: Final[int] = 52
 _BATCH: Final[int] = 5_000
@@ -159,6 +164,10 @@ def run_forecast(
         calibrated = compute_forecast(settings, org_id, champion, demand)
     except ForecastFailedError as exc:
         if "verification" in str(exc):
+            logger.warning(
+                ARTIFACT_FAILED_MESSAGE,
+                extra={"org_id": str(org_id), "model_version_id": str(champion.id), "error": str(exc)[:500]},
+            )
             with database.tenant_tx(org_id) as db:
                 audit.record(
                     db,
