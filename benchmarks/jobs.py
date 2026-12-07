@@ -1,5 +1,5 @@
 """Job durations and peak memory: the in-app backtest, the forecast job and the weekly cycle, each run in a
-fresh child process under ``/usr/bin/time -l`` (wall time and maximum resident set size of that process).
+fresh child process (wall time and maximum resident set size of that process).
 
 Tenants (in one throwaway database): the demo tenant (``stockwright seed-demo --skip-pipeline``: the bundled
 42-SKU sample, data only) and a synthetic tenant with ``jobs.synthetic_skus`` SKUs and
@@ -7,9 +7,11 @@ Tenants (in one throwaway database): the demo tenant (``stockwright seed-demo --
 (production settings), promotion of its candidate (in this process, not timed), a forecast, then one weekly
 cycle (the demo tenant's cycle also replays the next sample week).
 
-The child reports the job's own wall time (``job_s``, excluding interpreter start-up and imports); the
-``/usr/bin/time`` figures include them. On macOS, protected binaries drop ``DYLD_*`` variables, so the child
-is started through ``/bin/sh``, which sets ``DYLD_LIBRARY_PATH`` again (LightGBM needs libomp).
+The child reports the job's own wall time (``job_s``, excluding interpreter start-up and imports) and its
+peak RSS from ``getrusage`` (``max_rss_mb``, including them); the parent times the whole child process
+(``process_wall_s``). No ``/usr/bin/time`` is needed: its ``-l`` flag is BSD-only (GNU and busybox time
+reject it) and slim Linux images do not ship it. On macOS, protected binaries drop ``DYLD_*`` variables, so
+the child is started through ``/bin/sh``, which sets ``DYLD_LIBRARY_PATH`` again (LightGBM needs libomp).
 
 Usage: ``python -m benchmarks.jobs`` (the ``run`` sub-command is the child side).
 """
@@ -19,7 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
+import resource
 import subprocess
 import sys
 import time
@@ -60,6 +62,12 @@ DEMO_EMAIL = "bench.jobs.demo@example.com"
 # --- child side ---------------------------------------------------------------------------------------------
 
 
+def peak_rss_mb() -> float:
+    """This process's maximum resident set size in MiB (``ru_maxrss`` is bytes on macOS, KiB on Linux)."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return round(peak / (2**20 if sys.platform == "darwin" else 2**10), 1)
+
+
 def run_child(kind: str, org_id: uuid.UUID, backtest_id: uuid.UUID | None) -> int:
     from stockwright.app.services import cycles, forecasting  # noqa: PLC0415 - timed separately
 
@@ -87,14 +95,12 @@ def run_child(kind: str, org_id: uuid.UUID, backtest_id: uuid.UUID | None) -> in
             raise SystemExit(f"unknown job kind {kind}")
     finally:
         database.dispose()
-    print(json.dumps({"job_s": round(time.perf_counter() - started, 3), "result": summary}, default=str))
+    job_s = round(time.perf_counter() - started, 3)
+    print(json.dumps({"job_s": job_s, "max_rss_mb": peak_rss_mb(), "result": summary}, default=str))
     return 0
 
 
 # --- parent side --------------------------------------------------------------------------------------------
-
-_TIME_REAL = re.compile(r"^\s*([\d.]+) real")
-_TIME_RSS = re.compile(r"^\s*(\d+)\s+maximum resident set size")
 
 
 def timed_child(
@@ -105,8 +111,6 @@ def timed_child(
         args += ["--backtest", str(backtest_id)]
     dyld = os.environ.get("DYLD_LIBRARY_PATH", "")
     command = [
-        "/usr/bin/time",
-        "-l",
         "/bin/sh",
         "-c",
         'if [ -n "$1" ]; then export DYLD_LIBRARY_PATH="$1"; fi; shift; exec "$@"',
@@ -116,15 +120,13 @@ def timed_child(
     ]
     child_env = {k: v for k, v in os.environ.items() if not k.startswith("STOCKWRIGHT_")} | env
     child_env["HF_HUB_OFFLINE"] = "1"
+    started = time.perf_counter()
     result = subprocess.run(command, env=child_env, cwd=REPO, capture_output=True, text=True, check=False)  # noqa: S603
+    process_wall_s = round(time.perf_counter() - started, 2)
     if result.returncode != 0:
         raise RuntimeError(f"{kind} child failed ({result.returncode}): {result.stderr[-3000:]}")
     payload: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
-    for line in result.stderr.splitlines():
-        if match := _TIME_REAL.match(line):
-            payload["process_wall_s"] = float(match.group(1))
-        elif match := _TIME_RSS.match(line):
-            payload["max_rss_mb"] = round(int(match.group(1)) / 2**20, 1)
+    payload["process_wall_s"] = process_wall_s
     return payload
 
 

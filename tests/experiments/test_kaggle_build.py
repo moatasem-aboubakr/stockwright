@@ -130,6 +130,14 @@ def test_requirements_are_hash_pinned_and_torch_is_left_to_the_gpu_kernel(built:
     assert bundle["torch_version"]
 
 
+@pytest.mark.parametrize("variable", ["UV_LOCKED", "UV_FROZEN"])
+def test_export_ignores_a_global_uv_lock_mode(variable: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # CI sets UV_LOCKED=1 for every step; uv rejects it together with the ``--frozen`` the export passes.
+    monkeypatch.setenv(variable, "1")
+    entries = kaggle_build.split_requirements(kaggle_build.export_requirements(tsfm=False))
+    assert "numpy" in {kaggle_build.package_name(e) for e in entries}
+
+
 def test_the_build_holds_no_secret_or_local_path(built: Path, tmp_path: Path) -> None:
     assert kaggle_build.scan_for_secrets(built) == []
     planted = tmp_path / "leak"

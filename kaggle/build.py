@@ -22,6 +22,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -63,6 +64,8 @@ SECRET_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"(?:/Users|/home)/[A-Za-z0-9._-]+/"),
 )
 TEXT_SUFFIXES: Final[frozenset[str]] = frozenset({".py", ".json", ".txt", ".md", ".toml", ".cfg"})
+# uv refuses ``--frozen`` when either of these is set in the environment (CI sets UV_LOCKED=1 globally).
+UV_LOCK_MODE_ENV: Final[frozenset[str]] = frozenset({"UV_LOCKED", "UV_FROZEN"})
 
 
 def sha256_file(path: Path) -> str:
@@ -158,7 +161,8 @@ def export_requirements(*, tsfm: bool) -> str:
     ]
     if tsfm:
         argv += ["--extra", "tsfm"]
-    out = subprocess.run(argv, cwd=REPO_ROOT, capture_output=True, text=True, check=False)  # noqa: S603
+    env = {k: v for k, v in os.environ.items() if k not in UV_LOCK_MODE_ENV}
+    out = subprocess.run(argv, cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False)  # noqa: S603
     if out.returncode != 0:
         raise SystemExit(f"uv export failed: {out.stderr.strip()[-500:]}")
     return out.stdout

@@ -56,9 +56,7 @@ REPO = Path(__file__).resolve().parents[1]
 WEB = REPO / "web"
 sys.path.insert(0, str(REPO / "tests"))
 
-DEFAULT_ADMIN_URL = os.environ.get(
-    "STOCKWRIGHT_TEST_ADMIN_URL", "postgresql://postgres:devpostgres@127.0.0.1:54329/postgres"
-)
+DEFAULT_ADMIN_URL = "postgresql://postgres:devpostgres@127.0.0.1:54329/postgres"
 DEMO_EMAIL = "demo.owner@example.com"
 STOP_GRACE_SECONDS = 15.0
 SIGTERM_EXIT_CODE = 128 + signal.SIGTERM
@@ -393,6 +391,16 @@ def shrink_png(paths: Sequence[Path]) -> int:
     return 0
 
 
+def default_admin_url() -> str:
+    """The test server's superuser URL: ``STOCKWRIGHT_TEST_DATABASE_URL`` as in ``tests/conftest.py`` and CI,
+    then the older alias ``STOCKWRIGHT_TEST_ADMIN_URL``, then the local dev server on port 54329."""
+    return (
+        os.environ.get("STOCKWRIGHT_TEST_DATABASE_URL")
+        or os.environ.get("STOCKWRIGHT_TEST_ADMIN_URL")
+        or DEFAULT_ADMIN_URL
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -403,7 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--web-port", type=int, default=int(os.environ.get("STOCKWRIGHT_E2E_WEB_PORT", "5190"))
     )
-    parser.add_argument("--admin-url", default=DEFAULT_ADMIN_URL, help="superuser URL of the test server")
+    parser.add_argument(
+        "--admin-url",
+        default=default_admin_url(),
+        help="test server superuser URL (default: $STOCKWRIGHT_TEST_DATABASE_URL, else 127.0.0.1:54329)",
+    )
     parser.add_argument(
         "--families", default=None, help="comma-separated backtest families (default: the app's full set)"
     )

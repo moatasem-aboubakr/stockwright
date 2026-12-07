@@ -95,8 +95,8 @@ Each benchmark script runs alone (`make bench` runs them one after another):
   - quantities are geometric with a mean of about 3, and each SKU's price varies by up to ±3 %.
 - **Memory:** in-process steps record the RSS growth over the step, sampled every 5 ms. Freed memory is not
   always returned to the OS, so growth within one long-lived process is approximate and can be 0 when earlier
-  steps already grew the heap. Jobs run in a fresh process under `/usr/bin/time -l` (maximum resident set
-  size). The ML microbenchmarks use `tracemalloc`.
+  steps already grew the heap. Jobs run in a fresh process that reports its own maximum resident set size
+  (`getrusage`). The ML microbenchmarks use `tracemalloc`.
 
 ### Scale (`benchmarks/scale.py`)
 
@@ -206,11 +206,13 @@ The database side of the catalogue, on the same 1,000-SKU tenant, measured witho
 
 **Measurement.**
 
-- **Process:** each job runs in a fresh child process under `/usr/bin/time -l`. macOS drops `DYLD_*` for
-  protected binaries, so the child is started through `/bin/sh`, which sets `DYLD_LIBRARY_PATH` again for
-  LightGBM's libomp.
-- **Reported times:** `job s` is the job's own time inside the child. `process s` and `max RSS` come from
-  `/usr/bin/time` and include interpreter start-up and imports.
+- **Process:** each job runs in a fresh child process. macOS drops `DYLD_*` for protected binaries, so the
+  child is started through `/bin/sh`, which sets `DYLD_LIBRARY_PATH` again for LightGBM's libomp.
+- **Reported times:** `job s` is the job's own time inside the child. `process s` is the parent's wall time
+  for the whole child process, and `max RSS` is the child's peak resident set size from `getrusage`
+  (`ru_maxrss`); both include interpreter start-up and imports. The tables below were recorded on macOS
+  with `/usr/bin/time -l`, which measured the same process; the harness no longer uses it because `-l` is
+  BSD-only (GNU and busybox `time` reject it, and slim Linux images have no `/usr/bin/time`).
 - **Time budget:** the 200-SKU backtest took 187 s, which is over the 2-minute budget set for each
   benchmark. It ran once and was not repeated.
 
@@ -537,8 +539,8 @@ Not changed: the API contract, the frontend and the ML library.
   6 to 7.7.
 - **Synthetic data.** The demand shapes, lines per order, guest share and price noise are generated, not
   taken from a merchant. The demo backtest is the only one on real (sampled) data.
-- **Memory figures.** In-process RSS growth depends on allocator state, and `/usr/bin/time` includes
-  imports. Compare memory figures only within one table.
+- **Memory figures.** In-process RSS growth depends on allocator state, and the job processes' peak RSS
+  includes imports. Compare memory figures only within one table.
 - **Untested setups:**
   - the load generator ran on the same machine as the API;
   - no TLS, no nginx and no network;

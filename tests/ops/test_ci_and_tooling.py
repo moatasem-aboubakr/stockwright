@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -226,6 +230,124 @@ def test_pre_commit_uses_the_locked_tools() -> None:
             assert re.fullmatch(r"v\d+\.\d+\.\d+", repo["rev"]), repo["repo"]
 
 
+def _optional_extra_imports() -> set[str]:
+    """Top-level modules that src imports inside a `try: ... except ImportError` guard (optional extras)."""
+    modules: set[str] = set()
+    for path in (REPO_ROOT / "src").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Try):
+                continue
+            caught = {
+                name.id
+                for handler in node.handlers
+                if handler.type is not None
+                for name in ast.walk(handler.type)
+                if isinstance(name, ast.Name)
+            }
+            if not caught & {"ImportError", "ModuleNotFoundError"}:
+                continue
+            for statement in node.body:
+                for child in ast.walk(statement):
+                    if isinstance(child, ast.Import):
+                        modules |= {alias.name.split(".")[0] for alias in child.names}
+                    elif isinstance(child, ast.ImportFrom) and child.module and child.level == 0:
+                        modules.add(child.module.split(".")[0])
+    return modules
+
+
+def test_mypy_ignores_missing_optional_extra_modules() -> None:
+    """CI's typecheck job and the pre-commit hook run `uv sync --locked` without extras, so a module that
+    exists only in an optional extra (tsfm: torch, chronos, huggingface_hub) must be in the mypy
+    ignore_missing_imports override, or `mypy --strict` fails with import-not-found in a fresh clone."""
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ignored = {
+        pattern.removesuffix(".*")
+        for override in config["tool"]["mypy"]["overrides"]
+        if override.get("ignore_missing_imports")
+        for pattern in ([override["module"]] if isinstance(override["module"], str) else override["module"])
+    }
+    optional = _optional_extra_imports()
+    assert {"torch", "chronos", "huggingface_hub"} <= optional
+    assert optional - ignored == set()
+
+
+def _requirement_name(requirement: str) -> str:
+    name = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+    assert name is not None, requirement
+    return re.sub(r"[-_.]+", "-", name.group(0)).lower()
+
+
+# Imports in experiments/ and benchmarks/ that only the tsfm extra provides (the default test run excludes
+# the tsfm marker, and those code paths import them lazily behind an availability check).
+_TSFM_ONLY_IMPORTS = frozenset({"torch", "huggingface_hub"})
+# Import name -> distribution name where they differ.
+_DISTRIBUTION_OF = {"yaml": "pyyaml"}
+
+
+def test_default_sync_installs_what_the_test_suite_imports() -> None:
+    """CI's test job and `make setup` run plain `uv sync --locked`, which installs the project dependencies
+    and the `[tool.uv] default-groups` only. The default test run executes the experiment smoke pipeline
+    (tests/experiments/conftest.py: matplotlib figures) and imports benchmarks/common.py
+    (tests/ops/test_benchmarks.py: psutil), so every third-party module that experiments/ and benchmarks/
+    import must be a direct requirement of that set, not something a developer venv happens to have."""
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    groups = config["dependency-groups"]
+    installed = {_requirement_name(r) for r in config["project"]["dependencies"]}
+    for group in config["tool"]["uv"]["default-groups"]:
+        installed |= {_requirement_name(r) for r in groups[group] if isinstance(r, str)}
+    assert {_requirement_name(r) for r in config["project"]["optional-dependencies"]["tsfm"]} >= {"torch"}
+
+    local = {path.stem for pattern in ("*.py", "tests/*.py") for path in REPO_ROOT.glob(pattern)}
+    local |= {"stockwright", "experiments", "benchmarks", "tests"}
+    imported: dict[str, set[str]] = {}
+    for root in ("experiments", "benchmarks"):
+        for path in (REPO_ROOT / root).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                    names = [node.module]
+                else:
+                    continue
+                for name in names:
+                    top = name.split(".")[0]
+                    if top in sys.stdlib_module_names or top in local or top in _TSFM_ONLY_IMPORTS:
+                        continue
+                    distribution = _requirement_name(_DISTRIBUTION_OF.get(top, top))
+                    imported.setdefault(distribution, set()).add(str(path.relative_to(REPO_ROOT)))
+    assert {"matplotlib", "psutil"} <= set(imported)
+    missing = {name: sorted(paths) for name, paths in imported.items() if name not in installed}
+    assert missing == {}, f"imported but not installed by `uv sync --locked`: {missing}"
+
+
+def _bandit_arguments(command: str) -> list[str]:
+    words = shlex.split(command)
+    start = next(i for i, word in enumerate(words) if word.endswith("bandit"))
+    return words[start + 1 :]
+
+
+@pytest.mark.skipif(importlib.util.find_spec("bandit") is None, reason="bandit is not installed")
+def test_bandit_gate_passes_on_the_repository(ci: dict[str, Any]) -> None:
+    """The python-security job's bandit step (and `make security`, which scans a subset of its paths) must
+    pass, or the job fails before pip-audit runs. A B608 finding needs a reviewed `# nosec B608`: bandit does
+    not honour ruff's `# noqa: S608`."""
+    step = next(s for s in ci["jobs"]["python-security"]["steps"] if "bandit" in s.get("run", ""))
+    arguments = _bandit_arguments(step["run"])
+    assert "-ll" in arguments
+    recipe = re.search(r"^security:.*\n\t(.*bandit.*)$", (REPO_ROOT / "Makefile").read_text(), re.M)
+    assert recipe, "the Makefile security target no longer runs bandit"
+    paths = {w for w in arguments if not w.startswith("-")}
+    assert {w for w in _bandit_arguments(recipe.group(1)) if not w.startswith("-")} <= paths
+    result = subprocess.run(  # noqa: S603 - arguments come from the repository's own CI workflow
+        [sys.executable, "-m", "bandit", *arguments],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 MAKE_TARGETS = (
     "setup",
     "lint",
@@ -276,6 +398,56 @@ def test_restore_target_requires_a_backup_name() -> None:
     )
     assert result.returncode != 0
     assert "usage: make restore BACKUP=" in result.stdout
+
+
+def _runbook_section(heading: str) -> str:
+    text = (REPO_ROOT / "docs" / "operations" / "RUNBOOK.md").read_text()
+    match = re.search(rf"^#+ {re.escape(heading)}\n(.*?)(?=^#+ )", text, re.M | re.S)
+    assert match, f"RUNBOOK has no section {heading!r}"
+    return match.group(1)
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+def test_runbook_restore_check_leaves_the_live_deployment_alone() -> None:
+    """The monthly scratch restore must not need section 8's production steps (rename the database, move the
+    artifacts aside): the restore job always extracts into the live artifact directory and refuses a non-empty
+    one, so the documented `make restore` must pass --no-artifacts and the scratch database to restore.sh."""
+    section = _runbook_section("Monthly restore check")
+    assert not re.search(r"section 8, steps", section)
+    assert "RENAME" not in section
+    assert "mv /var/stockwright/artifacts" not in section
+    commands = [line.strip() for line in section.splitlines() if line.strip().startswith("make restore ")]
+    assert len(commands) == 1, commands
+    words = shlex.split(commands[0].replace("${stamp}", "20261207T021500Z"))
+    result = subprocess.run(  # noqa: S603 - arguments come from the repository's own RUNBOOK
+        [*words, "DOCKER=echo"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    compose_call = result.stdout.strip().splitlines()[-1].split()
+    assert compose_call[-3:] == ["restore", "/backups/20261207T021500Z", "--no-artifacts"], compose_call
+    assert "RESTORE_DATABASE=stockwright_restore_check" in words  # make exports it to compose's PGDATABASE
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+def test_make_ps_lists_the_exited_migrate_job() -> None:
+    """RUNBOOK §2, §8 and §10 check that `migrate` shows `Exited (0)` with `make ps`. `docker compose ps`
+    lists only running containers, so the one-shot migrate job is hidden unless the target passes -a/--all."""
+    assert "make ps" in _runbook_section("2. First deployment")
+    result = subprocess.run(
+        ["make", "ps", "DOCKER=echo"],  # noqa: S607 - make from PATH
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    compose_call = result.stdout.strip().splitlines()[-1].split()
+    ps_args = compose_call[compose_call.index("ps") + 1 :]
+    assert "-a" in ps_args or "--all" in ps_args, compose_call
 
 
 def _make_backup(

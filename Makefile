@@ -130,8 +130,8 @@ down: ## Stop the stack (volumes are kept)
 	$(COMPOSE) down
 
 .PHONY: ps
-ps: ## Show service status and health
-	$(COMPOSE) ps
+ps: ## Show service status and health, including exited one-shot jobs such as migrate
+	$(COMPOSE) ps -a
 
 .PHONY: logs
 logs: ## Follow service logs (SERVICE=api to narrow)
@@ -191,13 +191,18 @@ backup-dir: ## Create BACKUP_DIR for the backup container (uid 10001), or print 
 backup: backup-dir ## pg_dump (custom format) + artifact archive into BACKUP_DIR (default deploy/backups)
 	$(COMPOSE) --profile ops run --rm backup
 
+# Extra restore.sh options, e.g. RESTORE_ARGS=--no-artifacts for the monthly restore check into a scratch
+# database (RUNBOOK §6), which must not extract into the live artifact volume.
+RESTORE_ARGS ?=
+
 .PHONY: restore
 restore: ## Restore BACKUP=<timestamp> into the (empty) database; see RUNBOOK before running
-	@test -n "$(BACKUP)" || { echo "usage: make restore BACKUP=<timestamp directory name>"; exit 2; }
-	$(COMPOSE) --profile ops run --rm restore /backups/$(BACKUP)
+	@test -n "$(BACKUP)" || { echo "usage: make restore BACKUP=<timestamp directory name> [RESTORE_ARGS=--no-artifacts]"; exit 2; }
+	$(COMPOSE) --profile ops run --rm restore /backups/$(BACKUP) $(RESTORE_ARGS)
 
 # --------------------------------------------------------------------------------------------------------------
-# Full-stack browser tests (local; needs the Postgres test server, see tests/conftest.py, and Playwright chromium)
+# Full-stack browser tests (local; needs the Postgres test server, see tests/conftest.py, and Playwright chromium).
+# Set STOCKWRIGHT_TEST_DATABASE_URL to a superuser URL to use another server than 127.0.0.1:54329.
 # --------------------------------------------------------------------------------------------------------------
 E2E_ARGS ?=
 .PHONY: e2e-fullstack

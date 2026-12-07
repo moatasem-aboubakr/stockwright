@@ -24,7 +24,7 @@ ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.28-alpine
 FROM ${UV_IMAGE} AS uv
 
 # ---------------------------------------------------------------------------------------------------------------
-# Python dependencies and the project, installed into /opt/venv from uv.lock (no dev tools).
+# Python dependencies and the project, installed into /opt/venv from uv.lock (no dependency groups: no dev or experiment tools).
 # ---------------------------------------------------------------------------------------------------------------
 # hadolint ignore=DL3006
 FROM ${PYTHON_IMAGE} AS builder
@@ -41,17 +41,17 @@ WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     if [ "${INSTALL_TSFM}" = "true" ]; then \
-        uv sync --locked --no-dev --no-install-project --no-editable --extra tsfm; \
+        uv sync --locked --no-default-groups --no-install-project --no-editable --extra tsfm; \
     else \
-        uv sync --locked --no-dev --no-install-project --no-editable; \
+        uv sync --locked --no-default-groups --no-install-project --no-editable; \
     fi
 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     if [ "${INSTALL_TSFM}" = "true" ]; then \
-        uv sync --locked --no-dev --no-editable --extra tsfm; \
+        uv sync --locked --no-default-groups --no-editable --extra tsfm; \
     else \
-        uv sync --locked --no-dev --no-editable; \
+        uv sync --locked --no-default-groups --no-editable; \
     fi
 
 # ---------------------------------------------------------------------------------------------------------------

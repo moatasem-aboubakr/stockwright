@@ -49,6 +49,8 @@ dev = [
     "pandas-stubs>=2.2",
     "bandit>=1.8",
     "pip-audit>=2.9",
+    # benchmarks/common.py samples process RSS/CPU (make bench; tests/ops/test_benchmarks.py imports it)
+    "psutil>=7.0",
 ]
 experiments = [
     "openpyxl>=3.1",
@@ -66,7 +68,10 @@ build-backend = "hatchling.build"
 packages = ["src/stockwright"]
 
 [tool.uv]
-default-groups = ["dev"]
+# `experiments` is a default group because the test suite runs the experiment smoke pipeline, which renders
+# figures with matplotlib (tests/experiments/conftest.py smoke_run); `uv sync --locked` (CI, make setup) must
+# install it.
+default-groups = ["dev", "experiments"]
 
 [tool.ruff]
 line-length = 110
@@ -98,7 +103,7 @@ warn_unused_configs = true
 exclude = ["^experiments/", "^migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["statsforecast.*", "lightgbm.*", "chronos.*", "pyotp.*", "scipy.*", "torch.*"]
+module = ["statsforecast.*", "lightgbm.*", "chronos.*", "huggingface_hub.*", "pyotp.*", "scipy.*", "torch.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -107,3 +107,20 @@ def test_sigterm_stops_the_command_and_tears_the_stack_down(
     child_pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(child_pid, 0)
+
+
+def test_admin_url_follows_the_test_database_url_like_conftest(monkeypatch: pytest.MonkeyPatch) -> None:
+    # tests/conftest.py and CI point at another server with STOCKWRIGHT_TEST_DATABASE_URL; the stack must too.
+    ci_url = "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
+    monkeypatch.delenv("STOCKWRIGHT_TEST_ADMIN_URL", raising=False)
+    monkeypatch.setenv("STOCKWRIGHT_TEST_DATABASE_URL", ci_url)
+    assert e2e_stack.build_parser().parse_args([]).admin_url == ci_url
+
+    # The older alias still works when the documented variable is unset.
+    alias_url = "postgresql://postgres:x@127.0.0.1:6543/postgres"
+    monkeypatch.delenv("STOCKWRIGHT_TEST_DATABASE_URL")
+    monkeypatch.setenv("STOCKWRIGHT_TEST_ADMIN_URL", alias_url)
+    assert e2e_stack.build_parser().parse_args([]).admin_url == alias_url
+
+    monkeypatch.delenv("STOCKWRIGHT_TEST_ADMIN_URL")
+    assert e2e_stack.build_parser().parse_args([]).admin_url.endswith("@127.0.0.1:54329/postgres")

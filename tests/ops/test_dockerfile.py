@@ -119,7 +119,8 @@ def test_foundation_model_extra_is_opt_in(stages: dict[str, Stage]) -> None:
     assert "INSTALL_TSFM=false" in builder.all("ARG")
     run = " ".join(builder.all("RUN"))
     assert "--locked" in run
-    assert "--no-dev" in run
+    assert "--no-default-groups" in run  # no dev or experiments group in the image
+    assert "--no-dev" not in run
     assert run.count("--extra tsfm") == 2  # only inside the INSTALL_TSFM=true branches
     assert '[ "${INSTALL_TSFM}" = "true" ]' in run
 

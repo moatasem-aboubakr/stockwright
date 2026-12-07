@@ -132,7 +132,7 @@ jobs:
         run: uv run bandit -q -r src deploy -ll
       - name: pip-audit of every locked runtime dependency (all extras, hashes verified)
         run: |
-          uv export --locked --no-dev --all-extras --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uv export --locked --no-default-groups --all-extras --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
           uv run pip-audit --strict --disable-pip --progress-spinner off -r "$RUNNER_TEMP/requirements.txt"
 
   web:
