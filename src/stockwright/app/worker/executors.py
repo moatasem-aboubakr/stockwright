@@ -20,6 +20,8 @@ from multiprocessing.connection import Connection
 from multiprocessing.context import ForkContext, ForkServerContext, SpawnContext
 from typing import Any, Protocol
 
+from sqlalchemy.exc import DBAPIError
+
 from stockwright.app.config import Settings
 from stockwright.app.db import Database
 from stockwright.app.logging import configure_logging
@@ -86,6 +88,18 @@ def _context(job: ClaimedJob, settings: Settings, database: Database) -> JobCont
 
 
 def _describe(exc: BaseException) -> str:
+    """The job's ``error`` text, which members of the organisation can read (``GET /jobs/{id}``).
+
+    For database errors only the server's primary message is kept: SQLAlchemy's text appends the SQL
+    statement, and the driver's own text can add ``LINE n:`` excerpts of it, ``DETAIL`` (key values) and
+    ``CONTEXT`` (function statements). The full traceback stays in the worker log
+    (docs/security/ISSUES.md SEC-05).
+    """
+    if isinstance(exc, DBAPIError):
+        orig = exc.orig
+        primary = getattr(getattr(orig, "diag", None), "message_primary", None)
+        message = primary if isinstance(primary, str) and primary else str(orig).split("\n", 1)[0]
+        return f"{type(exc).__name__}: {type(orig).__name__}: {message}"[:2000]
     return f"{type(exc).__name__}: {exc}"[:2000]
 
 

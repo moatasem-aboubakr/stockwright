@@ -17,12 +17,13 @@ import codecs
 import gzip
 import hashlib
 import io
+import logging
 import os
 import re
 import tempfile
 import uuid
 import zlib
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -37,7 +38,12 @@ from sqlalchemy.orm import Session
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
 from stockwright.app.db import Database, bind_tenant
-from stockwright.app.errors import BadRequestError, PlanLimitExceededError, not_found
+from stockwright.app.errors import (
+    BadRequestError,
+    PlanLimitExceededError,
+    ServiceUnavailableError,
+    not_found,
+)
 from stockwright.app.models import (
     DemandWeekly,
     InventorySnapshot,
@@ -67,6 +73,8 @@ from stockwright.ml.data.contracts import (
     validate_products,
 )
 from stockwright.ml.data.weekly import to_weekly
+
+logger = logging.getLogger(__name__)
 
 _GZIP_MAGIC: Final[bytes] = b"\x1f\x8b"
 _CHUNK: Final[int] = 1 << 20
@@ -161,6 +169,8 @@ def check_payload(data: bytes, cap: int) -> None:
     try:
         for chunk in _decompressed(data, cap):
             seen += len(chunk)
+            if b"\x00" in chunk:
+                raise _nul_bytes()
             decoder.decode(chunk, final=False)
         decoder.decode(b"", final=True)
     except UnicodeDecodeError as exc:
@@ -169,17 +179,97 @@ def check_payload(data: bytes, cap: int) -> None:
         raise PayloadError("empty_file", "The file is empty.")
 
 
+def _nul_bytes() -> PayloadError:
+    # PostgreSQL text cannot hold NUL, so such a file could never be stored (docs/security/ISSUES.md SEC-03).
+    return PayloadError("bad_encoding", "The file contains NUL bytes; upload a plain-text CSV file.")
+
+
 def decode_payload(data: bytes, cap: int) -> str:
     raw = b"".join(_decompressed(data, cap))
     try:
-        return raw.decode("utf-8-sig")
+        text_data = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise PayloadError("bad_encoding", "The file must be UTF-8 encoded text.") from exc
+    if "\x00" in text_data:
+        raise _nul_bytes()
+    return text_data
 
 
-def read_table(text_data: str, max_rows: int) -> pd.DataFrame:
+_FIELD_END = re.compile(r"[,\r\n]")
+_CONTENT = re.compile(r"[^ \t]")
+
+
+def header_width(text_data: str, limit: int, max_chars: int) -> int | None:
+    """An upper bound on the fields of the header record pandas reads, counted up to ``limit + 1`` within the
+    first ``max_chars`` characters, in linear time and constant memory. None when that record does not end
+    within ``max_chars`` characters.
+
+    pandas skips leading lines that hold only spaces and tabs (and, after a line ended by a lone CR, may
+    drop or re-read a delimiter), so its header is the first record with other content. Records before it
+    that hold only spaces, tabs and commas add their commas to the count, so no way pandas joins or skips
+    them can yield a wider header than the bound. A quote opens a quoted field only at the start of a field
+    (``""`` inside it is a literal quote); elsewhere it is an ordinary character, as for pandas.
+
+    pandas de-duplicates repeated column names in time quadratic in their number, so a header of a few
+    hundred thousand identical names would occupy a worker for the job's whole time limit before the
+    contract's column limit could reject it (docs/security/ISSUES.md SEC-01).
+    """
+    end = min(len(text_data), max_chars)
+    truncated = len(text_data) > max_chars
+    count, position = 0, 0
+    while True:
+        fields, content = 1, False
+        while True:
+            if position < end and text_data[position] == '"':
+                content = True
+                position += 1
+                while True:
+                    closing = text_data.find('"', position, end)
+                    if closing < 0:
+                        return None if truncated else count + fields
+                    if closing + 1 < end and text_data[closing + 1] == '"':
+                        position = closing + 2
+                        continue
+                    position = closing + 1
+                    break
+            match = _FIELD_END.search(text_data, position, end)
+            stop = match.start() if match else end
+            content = content or _CONTENT.search(text_data, position, stop) is not None
+            if match is None:
+                return None if truncated else count + fields
+            position = match.end()
+            if match.group() != ",":
+                break
+            fields += 1
+            if count + fields > limit:
+                return count + fields
+        if content:
+            return count + fields
+        count += fields - 1
+
+
+def read_table(
+    text_data: str, max_rows: int, *, max_columns: int | None = None, max_cell_length: int = 1_000
+) -> pd.DataFrame:
     """Parse CSV text as strings only. At most ``max_rows + 1`` rows are read, so an oversized file is
-    rejected by the contract's row limit without parsing all of it."""
+    rejected by the contract's row limit without parsing all of it. With ``max_columns``, the header is
+    checked first: wider than ``max_columns``, or longer than ``max_columns`` cells of ``max_cell_length``
+    characters could be, and the file is rejected before pandas parses it."""
+    if max_columns is not None:
+        scan = max_columns * (max_cell_length + 3) + 2
+        width = header_width(text_data, max_columns, scan)
+        if width is None:
+            raise PayloadError(
+                "header_too_long",
+                f"The header row is longer than {scan} characters.",
+                details={"limit": scan},
+            )
+        if width > max_columns:
+            raise PayloadError(
+                "too_many_columns",
+                f"The file has more than {max_columns} columns.",
+                details={"limit": max_columns},
+            )
     try:
         return pd.read_csv(
             io.StringIO(text_data),
@@ -200,18 +290,28 @@ def upload_path(settings: Settings, org_id: uuid.UUID, sha256: str) -> Path:
 
 
 def store_bytes(settings: Settings, org_id: uuid.UUID, data: bytes) -> StoredPayload:
-    """Content-addressed, atomic write; identical bytes are stored once."""
+    """Content-addressed, atomic write; identical bytes are stored once.
+
+    A storage failure (disk full, read-only or missing volume) leaves no partial file behind and raises the
+    503 ``storage_unavailable`` error, so the caller's transaction rolls back and no upload row is written.
+    """
     digest = hashlib.sha256(data).hexdigest()
     destination = upload_path(settings, org_id, digest)
     if not destination.is_file():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=destination.parent, suffix=".partial")
         try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-            Path(tmp_name).replace(destination)
-        finally:
-            Path(tmp_name).unlink(missing_ok=True)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(dir=destination.parent, suffix=".partial")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                Path(tmp_name).replace(destination)
+            finally:
+                Path(tmp_name).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.error("upload storage failed", extra={"error": type(exc).__name__, "errno": exc.errno})
+            raise ServiceUnavailableError(
+                "storage_unavailable", "The file could not be stored. Try again later."
+            ) from exc
     return StoredPayload(sha256=digest, gzipped=_is_gzip(data), size_bytes=len(data))
 
 
@@ -425,29 +525,62 @@ def _limits(settings: Settings) -> Limits:
     )
 
 
-def ingest_reference(db: Session, org_id: uuid.UUID) -> IngestReference:
-    """Per-SKU line statistics and known order ids of what the tenant already has (computed in SQL)."""
+def ingest_reference(
+    db: Session,
+    org_id: uuid.UUID,
+    *,
+    order_ids: Collection[str] | None = None,
+    skus: Collection[str] | None = None,
+) -> IngestReference:
+    """Per-SKU line statistics and known order ids of what the tenant already has (computed in SQL).
+
+    Validation only looks up the order ids and SKUs of the file being ingested, so passing them (the
+    stripped cells, as the validator compares them) restricts the reference to those: the stored ids are
+    matched in the database instead of all of them being loaded, and the medians are computed for the
+    file's SKUs only. ``None`` means everything the tenant has.
+    """
     bind_tenant(db, org_id)
+    sku_filter = "" if skus is None else "AND sku = ANY(CAST(:skus AS text[]))"
     stats = db.execute(
         text(
-            """
+            f"""
             SELECT sku,
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY quantity) AS median_quantity,
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY unit_price) AS median_price,
                    count(*) AS n_lines
               FROM order_lines
-             WHERE org_id = :org AND quantity > 0
+             WHERE org_id = :org AND quantity > 0 {sku_filter}
              GROUP BY sku
-            """
+            """  # noqa: S608 - the interpolated filter is one of two fixed strings
         ),
-        {"org": org_id},
+        {"org": org_id} | ({} if skus is None else {"skus": sorted(skus)}),
     ).all()
     frame = pd.DataFrame(stats, columns=["sku", "median_quantity", "median_price", "n_lines"]).set_index(
         "sku"
     )
     frame = frame.astype({"median_quantity": np.float64, "median_price": np.float64, "n_lines": np.int64})
-    known = db.scalars(select(OrderLine.order_id).where(OrderLine.org_id == org_id).distinct())
+    if order_ids is None:
+        known = db.scalars(select(OrderLine.order_id).where(OrderLine.org_id == org_id).distinct())
+    else:
+        known = db.scalars(
+            text(
+                "SELECT DISTINCT order_id FROM order_lines "
+                "WHERE org_id = :org AND order_id = ANY(CAST(:ids AS text[]))"
+            ),
+            {"org": org_id, "ids": sorted(order_ids)},
+        )
     return IngestReference(sku_stats=frame, known_order_ids=frozenset(known))
+
+
+def upload_keys(frame: pd.DataFrame, column: str) -> set[str]:
+    """The distinct non-blank stripped cells of ``column`` (header matched as the data contracts do:
+    stripped, case-insensitive); empty when the file has no such column."""
+    values: set[str] = set()
+    for name in frame.columns:
+        if str(name).strip().lower() == column:
+            values.update(frame[name].astype("string").str.strip().dropna())
+    values.discard("")
+    return values
 
 
 def _reject(
@@ -505,6 +638,8 @@ def ingest_upload(
         frame = read_table(
             decode_payload(path.read_bytes(), settings.upload_max_decompressed_bytes),
             settings.upload_max_rows,
+            max_columns=settings.upload_max_columns,
+            max_cell_length=settings.upload_max_cell_length,
         )
     except PayloadError as exc:
         return _reject(database, org_id, upload_id, _error_report(exc.code, exc.message, exc.details))
@@ -535,8 +670,9 @@ def _validate(
     limits = _limits(settings)
     as_of = naive_utc(now)
     if kind is UploadKind.ORDERS:
+        order_ids, skus = upload_keys(frame, "order_id"), upload_keys(frame, "sku")
         with database.tenant_tx(org_id) as db:
-            reference = ingest_reference(db, org_id)
+            reference = ingest_reference(db, org_id, order_ids=order_ids, skus=skus)
         return validate_order_lines(frame, limits=limits, reference=reference, as_of=as_of)
     if kind is UploadKind.PRODUCTS:
         return validate_products(frame, limits=limits)
@@ -710,8 +846,11 @@ def _insert_order_lines(
             strict=True,
         )
     ]
+    # render_nulls keeps a batch in one multi-row statement: without it the ORM bulk insert starts a new
+    # statement whenever customer_ref switches between a value and None (thousands of round trips).
+    statement = insert(OrderLine).execution_options(render_nulls=True)
     for batch in _batched(rows):
-        db.execute(insert(OrderLine), batch)
+        db.execute(statement, batch)
 
 
 def _upsert_inventory(db: Session, org_id: uuid.UUID, accepted: pd.DataFrame) -> None:
@@ -771,25 +910,64 @@ def rebuild_demand(database: Database, org_id: uuid.UUID, *, now: datetime) -> d
 
     The panel ends at the last week with a line, but never includes the calendar week in progress (it is
     incomplete). Weeks inside the panel without a single line are treated as known closures.
+
+    The lines are summed per (SKU, UTC Monday week) in the database, so memory grows with the panel
+    (SKUs x weeks), not with the number of order lines; ``to_weekly`` then builds the panel from those
+    sums exactly as from the lines (one pre-aggregated row per SKU-week has the same sum and mean).
     """
     for _ in range(_CONCURRENT_ATTEMPTS):
         with database.tenant_tx(org_id) as db:
-            rows = db.execute(
-                select(OrderLine.sku, OrderLine.ordered_at, OrderLine.quantity, OrderLine.unit_price).where(
-                    OrderLine.org_id == org_id
-                )
-            ).all()
-        written = _write_demand(database, org_id, _weekly_demand(rows, now), lines_read=len(rows))
+            weekly = db.execute(_WEEKLY_LINES, {"org": org_id}).all()
+        lines_read = sum(int(row.lines) for row in weekly)
+        written = _write_demand(database, org_id, _weekly_demand(weekly, now), lines_read=lines_read)
         if written is not None:
             return written
     raise ConcurrentChangeError(f"order lines of organisation {org_id} kept changing during the rebuild")
 
 
-def _weekly_demand(rows: Sequence[Any], now: datetime) -> pd.DataFrame:
-    lines = pd.DataFrame(rows, columns=["sku", "ordered_at", "quantity", "unit_price"])
+# Order lines per SKU and ISO week (Monday 00:00 UTC, as ``ml.constants.week_floor`` of the UTC timestamp).
+_WEEKLY_LINES = text(
+    """
+    SELECT sku,
+           date_trunc('week', ordered_at AT TIME ZONE 'UTC') AS week,
+           sum(quantity) AS quantity,
+           avg(unit_price) AS unit_price,
+           min(quantity) AS min_quantity,
+           count(*) AS lines
+      FROM order_lines
+     WHERE org_id = :org
+     GROUP BY sku, week
+    """
+)
+_DEMAND_BATCH: Final[int] = 50_000
+_INSERT_DEMAND = text(
+    """
+    INSERT INTO demand_weekly (org_id, sku, week, quantity, mean_price, closed)
+    SELECT CAST(:org AS uuid), sku, week, quantity, mean_price, closed
+      FROM unnest(
+               CAST(:sku AS text[]),
+               CAST(:week AS date[]),
+               CAST(:quantity AS double precision[]),
+               CAST(:mean_price AS double precision[]),
+               CAST(:closed AS boolean[])
+           ) AS rows(sku, week, quantity, mean_price, closed)
+    """
+)
+
+
+def _weekly_demand(weekly: Sequence[Any], now: datetime) -> pd.DataFrame:
+    """The demand panel from per-(SKU, week) sums of the order lines (``_WEEKLY_LINES`` rows)."""
+    lines = pd.DataFrame(
+        weekly, columns=["sku", "ordered_at", "quantity", "unit_price", "min_quantity", "lines"]
+    )
     demand = pd.DataFrame()
     if not lines.empty:
-        lines["ordered_at"] = pd.to_datetime(lines["ordered_at"], utc=True).dt.tz_localize(None)
+        if (lines["min_quantity"].astype(np.float64) <= 0).any():
+            # What ``to_weekly`` says about the raw lines; a weekly sum would hide a non-positive line.
+            raise ValueError(
+                "order lines must have positive, finite quantities (cancellations are resolved upstream)"
+            )
+        lines["ordered_at"] = pd.to_datetime(lines["ordered_at"]).astype("datetime64[ns]")
         lines["quantity"] = lines["quantity"].astype(np.float64)
         lines["unit_price"] = lines["unit_price"].astype(np.float64)
         weeks = week_floor(lines["ordered_at"])
@@ -799,7 +977,9 @@ def _weekly_demand(rows: Sequence[Any], now: datetime) -> pd.DataFrame:
         if panel_end >= first:
             calendar = pd.date_range(first, panel_end, freq="7D")
             closures = set(calendar.difference(pd.DatetimeIndex(weeks.unique())))
-            demand = to_weekly(lines, panel_end=panel_end, closures=closures)
+            demand = to_weekly(
+                lines[["sku", "ordered_at", "quantity", "unit_price"]], panel_end=panel_end, closures=closures
+            )
     return demand
 
 
@@ -811,21 +991,19 @@ def _write_demand(
     Order lines are only ever inserted (never updated or deleted, short of deleting the organisation), so an
     unchanged count under the rebuild lock means the panel was computed from the current lines. Without the
     check, a rebuild that read the lines before a concurrent ingest committed could overwrite the newer
-    rebuild that included them.
+    rebuild that included them. Rows are sent as one array per column (``unnest``), a few statements per
+    rebuild instead of one parameter set per row.
     """
-    records = [
-        {
-            "org_id": org_id,
-            "sku": str(sku),
-            "week": pd.Timestamp(week).date(),
-            "quantity": float(y),
-            "mean_price": None if pd.isna(price) else float(price),
-            "closed": bool(closed),
+    columns: dict[str, list[Any]] = {"sku": [], "week": [], "quantity": [], "mean_price": [], "closed": []}
+    if not demand.empty:
+        columns = {
+            "sku": demand["sku"].astype(str).tolist(),
+            "week": [stamp.date() for stamp in pd.DatetimeIndex(demand["week"])],
+            "quantity": demand["y"].astype(np.float64).tolist(),
+            "mean_price": [None if pd.isna(p) else float(p) for p in demand["price"].to_numpy()],
+            "closed": demand["closed"].astype(bool).tolist(),
         }
-        for sku, week, y, price, closed in (
-            demand.itertuples(index=False, name=None) if not demand.empty else ()
-        )
-    ]
+    n_rows = len(columns["sku"])
     with database.tenant_tx(org_id) as db:
         # Serialise concurrent rebuilds of one organisation (the delete + insert must not interleave).
         db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"rebuild_demand:{org_id}"))))
@@ -833,11 +1011,12 @@ def _write_demand(
         if int(current or 0) != lines_read:
             return None
         db.execute(delete(DemandWeekly).where(DemandWeekly.org_id == org_id))
-        for batch in _batched(records):
-            db.execute(insert(DemandWeekly), batch)
+        for start in range(0, n_rows, _DEMAND_BATCH):
+            batch = {key: values[start : start + _DEMAND_BATCH] for key, values in columns.items()}
+            db.execute(_INSERT_DEMAND, {"org": org_id} | batch)
     weeks_total = int(demand["week"].nunique()) if not demand.empty else 0
     return {
-        "rows": len(records),
+        "rows": n_rows,
         "skus": int(demand["sku"].nunique()) if not demand.empty else 0,
         "weeks": weeks_total,
     }
