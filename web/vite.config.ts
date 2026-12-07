@@ -79,5 +79,13 @@ export default defineConfig({
     pool: "threads",
     maxWorkers: 2,
     fileParallelism: true,
+    // `npm run test:coverage`: line and branch coverage of the application source (V8).
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/test/**", "src/api/schema.d.ts", "src/main.tsx"],
+      reporter: ["text-summary", "json-summary"],
+      reportsDirectory: "coverage",
+    },
   },
 });
