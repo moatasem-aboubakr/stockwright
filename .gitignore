@@ -1,0 +1,42 @@
+# data and artifacts (never commit raw data, model weights or run outputs)
+data/raw/
+data/interim/
+data/processed/
+var/
+artifacts/
+*.parquet
+!tests/fixtures/**/*.parquet
+experiments/runs/
+kaggle/build/
+
+# python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# web
+web/node_modules/
+web/dist/
+web/playwright-report/
+web/test-results/
+
+# env and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# os/editor
+.DS_Store
+.idea/
+.vscode/

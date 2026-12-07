@@ -1,0 +1,111 @@
+[project]
+name = "stockwright"
+version = "0.1.0"
+description = "Calibrated replenishment for small retailers: probabilistic demand forecasts, inventory decisions, and backtest evidence before you rely on them."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Moatasem Elgharbawy" }]
+dependencies = [
+    # web platform
+    "fastapi>=0.120",
+    "uvicorn[standard]>=0.35",
+    "pydantic>=2.11",
+    "pydantic-settings>=2.10",
+    "sqlalchemy>=2.0.40",
+    "alembic>=1.16",
+    "psycopg[binary]>=3.2",
+    "argon2-cffi>=25.1",
+    "pyotp>=2.9",
+    "cryptography>=45",
+    "python-multipart>=0.0.20",
+    "httpx>=0.28",
+    "prometheus-client>=0.22",
+    # ml / data science
+    "numpy>=2.2",
+    "pandas>=2.3",
+    "pyarrow>=20",
+    "scipy>=1.15",
+    "lightgbm>=4.6",
+    "statsforecast>=2.0",
+]
+
+[project.optional-dependencies]
+# Zero-shot time-series foundation models (Chronos-2 / Chronos-Bolt, Apache-2.0 weights).
+# Kept optional: the core product runs without it and reports the model family as unavailable.
+tsfm = [
+    "torch>=2.6",
+    "chronos-forecasting>=2.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "pytest-cov>=6.2",
+    "hypothesis>=6.130",
+    "ruff>=0.12",
+    "mypy>=1.17",
+    "pandas-stubs>=2.2",
+    "bandit>=1.8",
+    "pip-audit>=2.9",
+]
+experiments = [
+    "openpyxl>=3.1",
+    "matplotlib>=3.10",
+]
+
+[project.scripts]
+stockwright = "stockwright.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stockwright"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests", "experiments"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL", "N", "C4", "PT", "RET", "TID"]
+ignore = [
+    "PLR0913",  # many-argument signatures are normal for numerical routines with explicit parameters
+    "PLR2004",  # magic values: numerical code uses literal constants with comments
+    "S101",     # assert is used in tests
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S311", "PLR0915", "N802", "N803", "N806"]
+"experiments/**" = ["S311", "T201"]
+"src/stockwright/ml/**" = ["N803", "N806"]  # X, Q, Y matrix naming follows the maths
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+warn_unused_configs = true
+exclude = ["^experiments/", "^migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["statsforecast.*", "lightgbm.*", "chronos.*", "pyotp.*", "scipy.*", "torch.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "db: needs a PostgreSQL database (STOCKWRIGHT_TEST_DATABASE_URL)",
+    "tsfm: needs the optional foundation-model extra and cached weights",
+    "slow: long-running statistical tests",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.coverage.run]
+source = ["src/stockwright"]
+branch = true
