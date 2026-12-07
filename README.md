@@ -174,6 +174,9 @@ Why this project was chosen over ten others: [PROJECT_SELECTION](docs/research/P
   incident playbooks), [OBSERVABILITY](docs/operations/OBSERVABILITY.md) (metrics, alerts, operator queries).
 - **Privacy:** [PRIVACY_REVIEW](docs/privacy/PRIVACY_REVIEW.md), an engineering review of data inventory,
   retention, export and deletion; not legal advice.
+- **Readiness:** [SaaS_Production_Readiness_Report.md](SaaS_Production_Readiness_Report.md)
+  ([PDF](SaaS_Production_Readiness_Report.pdf)): scorecard, release gates and a CONDITIONAL GO recommendation
+  with the conditions for a paid launch.
 
 ## Quick start
 
