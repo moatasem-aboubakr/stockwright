@@ -16,7 +16,7 @@ import { FormError } from "../../components/FormError";
 import { Panel } from "../../components/Page";
 import { DataTable, type Column } from "../../components/Table";
 import { useToast } from "../../components/ToastContext";
-import { formatInteger, formatNumber, formatPercent } from "../../lib/format";
+import { formatInteger, formatNumber, formatPercent, formatSkill } from "../../lib/format";
 import { PlanLimitNotice } from "../settings/PlanLimitNotice";
 import { ProductHeader, RoleHint } from "../product/common";
 import { JobProgress, POLL_MS, useJob } from "../product/jobs";
@@ -258,10 +258,10 @@ function HistoryPanel({
     },
     {
       id: "skill",
-      header: "Better than benchmark",
+      header: "Error vs benchmark",
       numeric: true,
       cell: (b) =>
-        b.headline?.relative_skill === undefined ? "—" : formatPercent(b.headline.relative_skill),
+        b.headline?.relative_skill === undefined ? "—" : formatSkill(b.headline.relative_skill),
     },
     {
       id: "cov80",

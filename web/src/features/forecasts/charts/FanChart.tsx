@@ -97,10 +97,11 @@ export function describeFan(rows: readonly FanRow[], actuals: readonly ActualPoi
   const last = rows.at(-1);
   if (!first || !last) return "No forecast values.";
   const widest = first.bands[0];
-  const total = rows.reduce((sum, r) => sum + (r.median ?? 0), 0);
+  // Weekly medians do not add up to a total (for a slow mover each is often 0), so no total is stated here;
+  // the forecast list shows the expected total computed by the server.
   const parts = [
     `Forecast for ${rows.length} weeks, from the week of ${formatWeek(first.week)} to the week of ${formatWeek(last.week)}.`,
-    `Median ${formatUnits(first.median)} units in the first week; ${formatUnits(total)} units in total over the period.`,
+    `Median ${formatUnits(first.median)} units in the first week.`,
   ];
   if (widest) {
     parts.push(

@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Navigate, Outlet, useParams } from "react-router";
 
 import { useMe } from "../auth/AuthContext";
-import { OrgContext, type OrgContextValue } from "../auth/OrgContext";
+import { OrgContext, setActiveOrg, type OrgContextValue } from "../auth/OrgContext";
 import { can } from "../auth/roles";
 import { ButtonLink } from "../components/Button";
 import { EmptyState } from "../components/Status";
@@ -24,6 +24,13 @@ export function OrgLayout() {
   useEffect(() => {
     if (org) writePreference(LAST_ORG_KEY, org.id);
   }, [org]);
+
+  useEffect(() => {
+    setActiveOrg(org?.id ?? null);
+    return () => {
+      setActiveOrg(null);
+    };
+  }, [org?.id]);
 
   const value = useMemo<OrgContextValue | null>(
     () => (org ? { org, role: org.role, can: (capability) => can(org.role, capability) } : null),

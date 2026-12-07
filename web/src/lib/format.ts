@@ -28,6 +28,21 @@ export function formatNumber(
 }
 
 /** `ratio` in [0, 1] (0.953 -> "95.3%"). */
+/**
+ * Relative skill against a benchmark (1 - model error / benchmark error) in words, by sign: "12.0% lower
+ * error" when the model beats the benchmark, "12.0% higher error" when it does worse. A bare percentage
+ * under a "better than" label read a loss as a gain.
+ */
+export function formatSkill(
+  skill: number | null | undefined,
+  options: { digits?: number; locale?: string } = {},
+): string {
+  if (!finite(skill)) return DASH;
+  if (skill === 0) return "same error";
+  const size = formatPercent(Math.abs(skill), options);
+  return skill > 0 ? `${size} lower error` : `${size} higher error`;
+}
+
 export function formatPercent(
   ratio: number | null | undefined,
   options: { digits?: number; locale?: string } = {},

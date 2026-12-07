@@ -1827,8 +1827,8 @@ export interface components {
         };
         /** ForecastSummaryItem */
         ForecastSummaryItem: {
-            /** Horizon Median Total */
-            horizon_median_total: number | null;
+            /** Horizon Expected Total */
+            horizon_expected_total: number | null;
             next_week: components["schemas"]["Band"];
             /** Recent Weekly Mean */
             recent_weekly_mean: number | null;

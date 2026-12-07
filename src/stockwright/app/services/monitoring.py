@@ -260,7 +260,9 @@ def rule_description(settings: Settings) -> dict[str, Any]:
         "description": (
             f"Breach when the one-sided {100 * (1 - settings.monitor_breach_alpha):g} % Clopper-Pearson "
             f"upper bound of pooled 80 % coverage over the last {settings.monitor_window_weeks} scored weeks "
-            f"is below {NOMINAL_COVERAGE:.2f}; a breach rolls the champion back to the previous one."
+            f"is below {NOMINAL_COVERAGE:.2f}. The weekly cycle then rolls the champion back to the previous "
+            "champion; a first champion has none, so it stays in place and the breach is flagged where its "
+            "forecasts are used."
         ),
     }
 

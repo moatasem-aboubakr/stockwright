@@ -29,6 +29,7 @@ import { DataTable, type Column } from "../../components/Table";
 import { useToast } from "../../components/ToastContext";
 import { formatInteger, formatNumber, formatPercent } from "../../lib/format";
 import { formatWeek } from "../../charts";
+import { ChampionBreachNotice } from "../product/BreachNotice";
 import { ProductHeader, RoleHint, downloadFrom, useMemberNames } from "../product/common";
 import { formatPoints, formatUnits, numberAt, stringAt } from "../product/format";
 import { productKeys } from "../product/keys";
@@ -120,6 +121,7 @@ export function ProposalPage() {
           </>
         }
       />
+      {p.status === "draft" && <ChampionBreachNotice />}
       <DecisionPanel proposal={p} totals={totals} />
       <SummaryPanel totals={totals} />
       <LinesPanel lines={p.lines} totals={totals} />

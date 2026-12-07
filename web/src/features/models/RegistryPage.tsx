@@ -23,7 +23,7 @@ import { Stat, StatGrid } from "../../components/Stat";
 import { EmptyState, ErrorState, LoadingState } from "../../components/Status";
 import { DataTable, type Column } from "../../components/Table";
 import { useToast } from "../../components/ToastContext";
-import { formatNumber, formatPercent } from "../../lib/format";
+import { formatNumber, formatPercent, formatSkill } from "../../lib/format";
 import { originCount } from "../product/format";
 import { ProductHeader, RoleHint, useMemberNames } from "../product/common";
 import { productKeys } from "../product/keys";
@@ -262,10 +262,10 @@ function VersionsPanel({
     },
     {
       id: "skill",
-      header: "Better than benchmark",
+      header: "Error vs benchmark",
       numeric: true,
       sortValue: (m) => modelMetrics(m).relativeSkill,
-      cell: (m) => formatPercent(modelMetrics(m).relativeSkill),
+      cell: (m) => formatSkill(modelMetrics(m).relativeSkill),
     },
     {
       id: "coverage",
@@ -477,7 +477,9 @@ export function PromoteDialog({
                     </>
                   )}
                   : error {formatNumber(metrics.sql, { digits: 3 })},{" "}
-                  {formatPercent(metrics.relativeSkill)} better than the benchmark.
+                  {metrics.relativeSkill === null
+                    ? "no comparison with the benchmark is available."
+                    : `${formatSkill(metrics.relativeSkill)} than the benchmark.`}
                 </>
               ),
             },

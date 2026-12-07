@@ -19,7 +19,13 @@ import { DescriptionList, Panel } from "../../components/Page";
 import { Stat, StatGrid } from "../../components/Stat";
 import { ErrorState, LoadingState } from "../../components/Status";
 import { DataTable, type Column } from "../../components/Table";
-import { formatDate, formatInteger, formatNumber, formatPercent } from "../../lib/format";
+import {
+  formatDate,
+  formatInteger,
+  formatNumber,
+  formatPercent,
+  formatSkill,
+} from "../../lib/format";
 import { formatWeek } from "../../charts";
 import { ClassBadge } from "../product/common";
 import {
@@ -265,9 +271,10 @@ function AccuracyPanel({ summary }: { summary: BacktestSummary }) {
             detail={`95% CI ${ciRange(h.sql, fmt.number(3))}`}
           />
           <Stat
-            label={`Better than ${familyLabel(h.benchmark).toLowerCase()}`}
-            value={h.relative_skill === null ? "—" : formatPercent(h.relative_skill)}
-            detail={`Error lower by ${withCi(h.skill_vs_benchmark, fmt.number(3))}`}
+            label={`Error vs ${familyLabel(h.benchmark).toLowerCase()}`}
+            value={formatSkill(h.relative_skill)}
+            detail={`Benchmark error minus model error: ${withCi(h.skill_vs_benchmark, fmt.number(3))}`}
+            tone={h.relative_skill !== null && h.relative_skill < 0 ? "warning" : undefined}
           />
           <Stat
             label="80% intervals covered"

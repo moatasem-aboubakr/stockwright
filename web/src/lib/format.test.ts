@@ -8,10 +8,19 @@ import {
   formatNumber,
   formatPercent,
   formatRelative,
+  formatSkill,
 } from "./format";
 import { useBrowserTimeZone } from "../test/timezone";
 
 describe("format", () => {
+  it("words skill against the benchmark by its sign", () => {
+    expect(formatSkill(0.12, { locale: "en-GB" })).toBe("12.0% lower error");
+    expect(formatSkill(-0.12, { locale: "en-GB" })).toBe("12.0% higher error");
+    expect(formatSkill(0)).toBe("same error");
+    expect(formatSkill(null)).toBe("—");
+    expect(formatSkill(Number.NaN)).toBe("—");
+  });
+
   it("formats numbers with a dash for missing values", () => {
     expect(formatInteger(1234567, "en-GB")).toBe("1,234,567");
     expect(formatInteger(null)).toBe("—");

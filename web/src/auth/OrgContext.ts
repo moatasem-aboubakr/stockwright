@@ -22,3 +22,15 @@ export function useOrg(): OrgContextValue {
 export function useOptionalOrg(): OrgContextValue | null {
   return useContext(OrgContext);
 }
+
+// The organisation whose route is on screen, kept by OrgLayout. Callbacks that can outlive their page, such as
+// a request that finishes after the user switched organisation, check it before moving the user anywhere.
+let activeOrgId: string | null = null;
+
+export function setActiveOrg(orgId: string | null): void {
+  activeOrgId = orgId;
+}
+
+export function isActiveOrg(orgId: string): boolean {
+  return activeOrgId === orgId;
+}

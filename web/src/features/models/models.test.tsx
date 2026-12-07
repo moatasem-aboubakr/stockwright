@@ -136,6 +136,15 @@ describe("monitoring text", () => {
     ]);
     expect(
       cycleOutcome({
+        monitoring: { checked: true, breach: true, rolled_back: false, coverage: 0.55 },
+        forecast: { forecast_run_id: "run" },
+      }),
+    ).toEqual([
+      "Coverage breach detected. There is no previous champion to roll back to, so this model still drives forecasts and order proposals.",
+      "New forecast created.",
+    ]);
+    expect(
+      cycleOutcome({
         monitoring: { checked: false, reason: "no_champion" },
         forecast: { skipped: "no_champion" },
       }),
@@ -224,6 +233,24 @@ describe("model registry", () => {
     expect(within(result).getByRole("button", { name: "Done" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says plainly when the candidate's error is higher than the benchmark's", async () => {
+    const losing = model({
+      metrics: { ...candidate.metrics, relative_skill: -0.12, skill_vs_benchmark: -0.07 },
+    });
+    signedIn("admin", {
+      ...registryRoutes(),
+      "GET /api/v1/orgs/:org/models": () => json(200, page([losing, champion, archived])),
+    });
+    renderApp(`/orgs/${ORG_A}/models`);
+    const row = (await screen.findByRole("button", { name: /Promote…/ })).closest("tr");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("12.0% higher error");
+    await userEvent.click(screen.getByRole("button", { name: /Promote…/ }));
+    const dialog = screen.getByRole("dialog", { name: /^Promote/ });
+    expect(dialog).toHaveTextContent("12.0% higher error than the benchmark.");
+    expect(dialog).not.toHaveTextContent("better than the benchmark");
   });
 
   it("warns before recording a decision the gate would not pass", async () => {

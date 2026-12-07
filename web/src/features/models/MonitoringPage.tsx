@@ -65,7 +65,7 @@ export function MonitoringPage() {
       <ProductHeader
         title="Monitoring"
         section={SECTION}
-        description="Each week the cycle scores last week's forecasts against what sold. If the champion's intervals stop covering reality, it is rolled back automatically."
+        description="Each week the cycle scores last week's forecasts against what sold. If the champion's intervals stop covering reality, it is rolled back automatically to the previous champion, when there is one."
       />
       <ModelsNav />
       {can("operate") ? (
@@ -237,7 +237,9 @@ export function cycleOutcome(result: JobView["result"]): string[] {
     const rolled = booleanAt(result, "monitoring", "rolled_back");
     lines.push(
       breach
-        ? `Coverage breach detected${rolled ? "; the champion was rolled back and owners and admins were e-mailed" : ""}.`
+        ? rolled
+          ? "Coverage breach detected; the champion was rolled back and owners and admins were e-mailed."
+          : "Coverage breach detected. There is no previous champion to roll back to, so this model still drives forecasts and order proposals."
         : `Coverage check passed (${formatPercent(numberAt(result, "monitoring", "coverage"))} of SKU-weeks inside the 80% interval).`,
     );
   } else {

@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { isApiError } from "../../api/errors";
 import { productPath } from "../../app/routes";
-import { useOrg } from "../../auth/OrgContext";
+import { isActiveOrg, useOrg } from "../../auth/OrgContext";
 import { Alert } from "../../components/Alert";
 import { Badge } from "../../components/Badge";
 import { Button, ButtonLink } from "../../components/Button";
@@ -19,6 +19,7 @@ import { DataTable, type Column } from "../../components/Table";
 import { useToast } from "../../components/ToastContext";
 import { formatCurrency, formatInteger, formatPercent } from "../../lib/format";
 import { formatWeek } from "../../charts";
+import { ChampionBreachNotice } from "../product/BreachNotice";
 import { ProductHeader, RoleHint, useMemberNames, usePaging } from "../product/common";
 import { productKeys } from "../product/keys";
 import { PROPOSAL_STATUS } from "../product/labels";
@@ -47,6 +48,7 @@ export function ProposalsPage() {
         section={SECTION}
         description="Order proposals: how much of each SKU to order this week, why, and what your rule would have ordered. An analyst drafts, an admin approves."
       />
+      <ChampionBreachNotice />
       {can("operate") ? (
         <CreatePanel />
       ) : (
@@ -75,8 +77,17 @@ function CreatePanel() {
     onSuccess: async (proposal) => {
       queryClient.setQueryData(productKeys.proposal(org.id, proposal.id), proposal);
       await queryClient.invalidateQueries({ queryKey: productKeys.proposals(org.id) });
-      toast.show({ tone: "success", title: "Draft proposal created" });
-      void navigate(productPath(org.id, "orders", proposal.id));
+      if (isActiveOrg(org.id)) {
+        toast.show({ tone: "success", title: "Draft proposal created" });
+        void navigate(productPath(org.id, "orders", proposal.id));
+        return;
+      }
+      // Drafting takes a moment; a user who switched organisation meanwhile stays where they are.
+      toast.show({
+        tone: "success",
+        title: `Draft proposal created in ${org.name}`,
+        description: "Open it from that organisation's Orders page.",
+      });
     },
   });
   return (

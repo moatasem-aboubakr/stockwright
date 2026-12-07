@@ -37,7 +37,9 @@ class Band(BaseModel):
 class ForecastSummaryItem(BaseModel):
     sku: str
     next_week: Band
-    horizon_median_total: float | None
+    # Expected (mean) demand over the whole horizon: the sum of each week's mean, estimated from its quantiles
+    # (services.forecasting.mean_weights). A sum of weekly medians would read 0 for most slow movers.
+    horizon_expected_total: float | None
     recent_weekly_mean: float | None
 
 

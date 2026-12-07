@@ -40,18 +40,40 @@ from stockwright.ml.models import load_model
 
 HISTORY_WEEKS: Final[int] = 52
 _BATCH: Final[int] = 5_000
+
+
+def mean_weights(levels: tuple[float, ...] = LEVELS) -> tuple[float, ...]:
+    """Weights w with ``sum(w * q)`` the mean of a distribution given by its quantiles ``q`` at ``levels``.
+
+    The mean is the integral of the quantile function over (0, 1); this is the trapezoid rule between the
+    levels, with the function held at the outermost quantile beyond them (the tails past 1 % and 99 % add
+    nothing, so a heavy right tail is understated slightly). The weights sum to 1.
+    """
+    tau, n = levels, len(levels)
+    weights = [(tau[min(i + 1, n - 1)] - tau[max(i - 1, 0)]) / 2.0 for i in range(n)]
+    weights[0] += tau[0]  # the quantile function held at the first quantile on (0, tau_1)
+    weights[-1] += 1.0 - tau[-1]  # and at the last one on (tau_n, 1)
+    return tuple(weights)
+
+
 _SUMMARY_SQL: Final[str] = """
-SELECT v.sku,
-       max(v.quantiles[:p10]) FILTER (WHERE v.h = 1) AS next_p10,
-       max(v.quantiles[:p50]) FILTER (WHERE v.h = 1) AS next_p50,
-       max(v.quantiles[:p90]) FILTER (WHERE v.h = 1) AS next_p90,
-       sum(v.quantiles[:p50]) AS horizon_median_total,
+WITH rows AS (
+    SELECT v.sku, v.h, v.quantiles,
+           (SELECT sum(q * w)
+              FROM unnest(v.quantiles, CAST(:mean_weights AS double precision[])) AS t(q, w)) AS weekly_mean
+      FROM forecast_values v
+     WHERE v.org_id = :org AND v.run_id = :run
+       AND (CAST(:pattern AS text) IS NULL OR v.sku ILIKE :pattern ESCAPE '\\')
+)
+SELECT sku,
+       max(quantiles[:p10]) FILTER (WHERE h = 1) AS next_p10,
+       max(quantiles[:p50]) FILTER (WHERE h = 1) AS next_p50,
+       max(quantiles[:p90]) FILTER (WHERE h = 1) AS next_p90,
+       sum(weekly_mean) AS horizon_expected_total,
        count(*) OVER () AS total_count
-  FROM forecast_values v
- WHERE v.org_id = :org AND v.run_id = :run
-   AND (CAST(:pattern AS text) IS NULL OR v.sku ILIKE :pattern ESCAPE '\\')
- GROUP BY v.sku
- ORDER BY v.sku
+  FROM rows
+ GROUP BY sku
+ ORDER BY sku
  LIMIT :limit OFFSET :offset
 """
 # A page past the last SKU has no row to carry the window count, so that case counts separately.
@@ -241,6 +263,7 @@ def latest_summary(
             "pattern": _like(query),
             "limit": limit,
             "offset": offset,
+            "mean_weights": list(mean_weights()),
             **positions,
         },
     )
@@ -258,7 +281,7 @@ def latest_summary(
         {
             "sku": r["sku"],
             "next_week": {"p10": r["next_p10"], "p50": r["next_p50"], "p90": r["next_p90"]},
-            "horizon_median_total": r["horizon_median_total"],
+            "horizon_expected_total": r["horizon_expected_total"],
             "recent_weekly_mean": recent.get(r["sku"]),
         }
         for r in rows

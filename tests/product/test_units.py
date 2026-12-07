@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from stockwright.app.config import Settings
 from stockwright.app.models import Product, SupplySettings
-from stockwright.app.services import backtests, monitoring, uploads
+from stockwright.app.services import backtests, forecasting, monitoring, uploads
 from stockwright.app.services.panel import customer_ref, json_safe, lead_time_profile, supply_inputs
 from stockwright.ml.constants import LEVELS, level_cols
 from stockwright.ml.decision import LeadTime, order_up_to
@@ -320,3 +320,22 @@ def test_decision_replay_installs_stock_at_the_origin_and_serves_the_following_w
     np.testing.assert_array_equal(runs[0].fill_rate, [1.0, 1.0])
     rule_runs = backtests._replay_sweep(rule, actual, inputs, protocol.seed)
     assert rule_runs[inputs.cover_weeks.index(4.0)].initial_on_hand.tolist() == [57.0, 57.0]
+
+
+def test_expected_total_is_the_mean_not_a_sum_of_weekly_medians() -> None:
+    """The forecast list's horizon total: weekly means estimated from the quantiles, summed. A slow mover's
+    weekly median is 0, so the earlier sum of medians showed 0 units for the whole horizon."""
+    weights = np.asarray(forecasting.mean_weights(LEVELS))
+    assert weights.sum() == pytest.approx(1.0)
+    assert (weights > 0).all()
+    # Exact for a quantile function that is linear between the outer levels (a uniform distribution).
+    uniform = 10.0 * np.asarray(LEVELS)
+    tails = 10.0 * (LEVELS[0] ** 2 / 2 + (1 - LEVELS[-1]) * (1 + LEVELS[-1]) / 2)  # exact tail integrals
+    held = 10.0 * (LEVELS[0] * LEVELS[0] + (1 - LEVELS[-1]) * LEVELS[-1])  # tails held at the outer quantiles
+    assert float(weights @ uniform) == pytest.approx(5.0 - tails + held)
+    # A slow mover: one unit in 30 % of weeks. Every weekly median is 0, the expected total is not.
+    slow = np.where(np.asarray(LEVELS) > 0.7, 1.0, 0.0)
+    weekly_mean = float(weights @ slow)
+    assert slow[LEVELS.index(0.5)] == 0.0
+    assert 0.2 < weekly_mean < 0.35  # true mean 0.3; linear interpolation of the step shaves a little
+    assert 8 * weekly_mean > 1.5  # over the 8-week horizon

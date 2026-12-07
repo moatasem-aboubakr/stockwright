@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 import { ORG_A } from "../../test/fixtures";
 import { apiError, json } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
-import { RUN_ID, fanChart, job, latestForecast, quantiles, signedIn } from "../product/testing";
+import {
+  RUN_ID,
+  fanChart,
+  job,
+  latestForecast,
+  monitoringView,
+  quantiles,
+  signedIn,
+} from "../product/testing";
 import { formatWeek } from "../../charts";
 import { describeFan, fanPointLabel, fanRows } from "./charts/FanChart";
 
@@ -32,7 +40,7 @@ describe("fan chart data", () => {
   it("describes the forecast and each point in words", () => {
     const rows = fanRows(forecast, [0.8], []);
     expect(describeFan(rows, [])).toBe(
-      `Forecast for 2 weeks, from the week of ${formatWeek("2026-12-07")} to the week of ${formatWeek("2026-12-14")}. Median 8 units in the first week; 18 units in total over the period. In the first week, demand should fall between 4.8 and 11.2 units with 80% probability.`,
+      `Forecast for 2 weeks, from the week of ${formatWeek("2026-12-07")} to the week of ${formatWeek("2026-12-14")}. Median 8 units in the first week. In the first week, demand should fall between 4.8 and 11.2 units with 80% probability.`,
     );
     expect(fanPointLabel(rows[0]!)).toBe(
       `Week of ${formatWeek("2026-12-07")}: median 8 units, 80% interval 4.8 to 11.2`,
@@ -56,6 +64,38 @@ describe("forecasts page", () => {
     expect(screen.getByText("Moving average")).toBeInTheDocument();
     expect(server.calls("GET /api/v1/orgs/:org/forecasts/latest")[0]?.search).toContain("q=mug");
     expect(screen.queryByRole("button", { name: "Run forecast" })).not.toBeInTheDocument();
+  });
+
+  it("warns while the champion fails its coverage check, and only then", async () => {
+    signedIn("viewer", {
+      "GET /api/v1/orgs/:org/forecasts/latest": () => json(200, latestForecast()),
+      "GET /api/v1/orgs/:org/monitoring": () => json(200, monitoringView()),
+    });
+    renderApp(`/orgs/${ORG_A}/forecasts`);
+    const notice = await screen.findByText("The champion is failing its coverage check");
+    const alert = notice.closest(".sw-alert");
+    expect(alert).toHaveTextContent("62.0% of actual sales (104 of 168 SKU-weeks)");
+    expect(alert).toHaveTextContent("first champion does not have");
+    expect(
+      within(alert as HTMLElement).getByRole("link", { name: "See monitoring" }),
+    ).toHaveAttribute("href", `/orgs/${ORG_A}/models/monitoring`);
+  });
+
+  it("shows no coverage warning while the champion is within limits", async () => {
+    const healthy = monitoringView();
+    signedIn("viewer", {
+      "GET /api/v1/orgs/:org/forecasts/latest": () => json(200, latestForecast()),
+      "GET /api/v1/orgs/:org/monitoring": () =>
+        json(200, {
+          ...healthy,
+          current: healthy.current && { ...healthy.current, breach: false },
+        }),
+    });
+    renderApp(`/orgs/${ORG_A}/forecasts`);
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(
+      screen.queryByText("The champion is failing its coverage check"),
+    ).not.toBeInTheDocument();
   });
 
   it("explains what to do when there is no forecast or champion", async () => {

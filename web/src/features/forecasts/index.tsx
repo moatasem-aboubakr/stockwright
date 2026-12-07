@@ -25,6 +25,7 @@ import { useToast } from "../../components/ToastContext";
 import { formatInteger } from "../../lib/format";
 import { formatWeek } from "../../charts";
 import { FormError } from "../../components/FormError";
+import { ChampionBreachNotice } from "../product/BreachNotice";
 import { ProductHeader, RoleHint, useSkuParam } from "../product/common";
 import { formatUnits } from "../product/format";
 import { JobProgress, useJob } from "../product/jobs";
@@ -109,9 +110,9 @@ function ForecastsPage() {
     },
     {
       id: "total",
-      header: "Whole horizon, median total",
+      header: "Whole horizon, expected total",
       numeric: true,
-      cell: (i) => formatUnits(i.horizon_median_total),
+      cell: (i) => formatUnits(i.horizon_expected_total),
     },
   ];
 
@@ -122,6 +123,7 @@ function ForecastsPage() {
         section={SECTION}
         description="Weekly demand forecasts from the champion model, as ranges rather than single numbers."
       />
+      <ChampionBreachNotice />
       {can("operate") ? <RunForecastPanel /> : null}
       {latest.isPending ? (
         <LoadingState label="Loading the latest forecast…" />

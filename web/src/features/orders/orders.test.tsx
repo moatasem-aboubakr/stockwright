@@ -1,9 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { ORG_A, USER_ID } from "../../test/fixtures";
-import { apiError, json } from "../../test/mockApi";
+import { ORG_A, ORG_B, USER_ID, makeMe, membership } from "../../test/fixtures";
+import { apiError, json, mockApi } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
 import {
   MEMBERS,
@@ -165,6 +165,37 @@ describe("orders screens", () => {
     expect(
       screen.getByText("Admins and above can approve or reject proposals."),
     ).toBeInTheDocument();
+  });
+
+  it("leaves a user who switched organisation where they are when a draft finishes", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = mockApi({
+      "GET /api/v1/auth/me": () =>
+        json(200, makeMe([membership(ORG_A, "owner"), membership(ORG_B, "owner")])),
+      "GET /api/v1/orgs/:org/members": () => json(200, MEMBERS),
+      "GET /api/v1/orgs/:org/order-proposals": () => json(200, page([])),
+      "POST /api/v1/orgs/:org/order-proposals": async () => {
+        await held;
+        return json(201, proposalDetail({ created_by: USER_ID }));
+      },
+    });
+    const { router } = renderApp(`/orgs/${ORG_A}/orders`);
+    await userEvent.click(await screen.findByRole("button", { name: "Draft proposal" }));
+    await userEvent.click(screen.getByRole("button", { name: /Organisation:/ }));
+    await userEvent.click(screen.getByRole("link", { name: /Birch Books/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/orgs/${ORG_B}/orders`));
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(await screen.findByText("Draft proposal created in Acme Hardware")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/orgs/${ORG_B}/orders`);
+    expect(server.calls("POST /api/v1/orgs/:org/order-proposals")[0]?.path).toBe(
+      `/api/v1/orgs/${ORG_A}/order-proposals`,
+    );
   });
 
   it("asks for a forecast first", async () => {

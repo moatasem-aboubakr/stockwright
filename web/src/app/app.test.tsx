@@ -534,7 +534,7 @@ describe("switching organisation remounts the page", () => {
             sku: "ACME-ONLY-SKU",
             recent_weekly_mean: 3,
             next_week: { p10: 1, p50: 3, p90: 6 },
-            horizon_median_total: 24,
+            horizon_expected_total: 24,
           },
         ],
         total: 1,

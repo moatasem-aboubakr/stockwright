@@ -31,6 +31,7 @@ from product_support import (
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
 from stockwright.app.models import Role
+from stockwright.app.services import forecasting
 from stockwright.ml.constants import LEVELS
 
 
@@ -229,6 +230,17 @@ def test_backtest_promotion_forecast_orders_and_breach_rollback(
     assert list(fan["forecast"][0]["quantiles"]) == [f"{q:g}" for q in LEVELS]
     assert len(fan["history"]) == 52
     assert fan["actuals"] == []
+    # The list's horizon total is the expected total: the sum of each week's quantile-estimated mean.
+    weights = forecasting.mean_weights(LEVELS)
+    expected = sum(
+        sum(w * point["quantiles"][f"{q:g}"] for w, q in zip(weights, LEVELS, strict=True))
+        for point in fan["forecast"]
+    )
+    listed = analyst.browser.get(f"/api/v1/orgs/{org_id}/forecasts/latest", params={"q": "SKU05"}).json()[
+        "items"
+    ]
+    assert [item["sku"] for item in listed] == ["SKU05"]
+    assert listed[0]["horizon_expected_total"] == pytest.approx(expected)
     stored = owner_conn.execute(
         "SELECT count(*), min(cardinality(quantiles)) FROM forecast_values WHERE run_id = %s", (run_id,)
     ).fetchone()
