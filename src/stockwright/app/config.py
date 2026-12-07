@@ -1,0 +1,279 @@
+"""Runtime configuration (ARCHITECTURE §8).
+
+Every setting is read from the environment with the ``STOCKWRIGHT_`` prefix. Construction fails with a
+``ValueError`` (wrapped by pydantic in a ``ValidationError``) when a production configuration is unsafe,
+so the API and worker refuse to start instead of running with weak secrets or development backends.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import os
+from enum import StrEnum
+from functools import cached_property
+from pathlib import Path
+from typing import Literal, Self
+from urllib.parse import urlsplit
+
+from argon2.profiles import RFC_9106_LOW_MEMORY
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FieldSerializationInfo,
+    PrivateAttr,
+    SecretStr,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+
+ENCRYPTION_KEY_BYTES = 32
+# A uniformly random 32-byte key has ~26-32 distinct byte values; fewer than 16 means a pattern or a typo.
+_MIN_DISTINCT_KEY_BYTES = 16
+_FORBIDDEN_PRODUCTION_DB_USERS = frozenset({"stockwright_owner", "postgres"})
+
+
+class Environment(StrEnum):
+    DEVELOPMENT = "development"
+    TEST = "test"
+    PRODUCTION = "production"
+
+
+class RateLimitRule(BaseModel):
+    """A token bucket: ``capacity`` tokens, refilled continuously at ``refill_per_second``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    capacity: float = Field(gt=0)
+    refill_per_second: float = Field(gt=0)
+
+
+def decode_encryption_key(raw: str) -> bytes:
+    """Decode a base64 (standard or URL-safe alphabet) 256-bit key."""
+    text = raw.strip()
+    padded = text + "=" * (-len(text) % 4)
+    try:
+        key = base64.b64decode(padded.replace("-", "+").replace("_", "/"), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("SECRET_ENCRYPTION_KEY must be base64-encoded") from exc
+    if len(key) != ENCRYPTION_KEY_BYTES:
+        raise ValueError(f"SECRET_ENCRYPTION_KEY must decode to {ENCRYPTION_KEY_BYTES} bytes, got {len(key)}")
+    return key
+
+
+def _normalise_database_url(raw: str) -> str:
+    url = make_url(raw)
+    if url.drivername in {"postgresql", "postgres", "postgresql+psycopg"}:
+        return url.set(drivername="postgresql+psycopg").render_as_string(hide_password=False)
+    raise ValueError(f"unsupported database driver {url.drivername!r}; use postgresql+psycopg")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="STOCKWRIGHT_", extra="ignore", frozen=True)
+
+    environment: Environment = Environment.DEVELOPMENT
+    debug: bool = False
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_json: bool = True
+
+    # Database. ``database_url`` is the least-privileged runtime role (stockwright_api); the owner URL is used
+    # only by ``stockwright migrate``.
+    database_url: SecretStr = SecretStr("postgresql+psycopg://stockwright_api@localhost:5432/stockwright")
+    migration_database_url: SecretStr | None = None
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=10, ge=0)
+    database_pool_timeout_seconds: float = Field(default=5.0, gt=0)
+    database_connect_timeout_seconds: int = Field(default=5, ge=1)
+    database_statement_timeout_ms: int = Field(default=15_000, ge=100)
+    database_lock_timeout_ms: int = Field(default=5_000, ge=100)
+    migrations_dir: Path | None = None
+
+    # Web.
+    app_origin: str = "http://localhost:5173"
+    cookie_secure: bool = False
+    expose_openapi: bool = False
+    trusted_proxy_count: int = Field(default=0, ge=0)
+    max_request_body_bytes: int = Field(default=1_048_576, ge=1024)
+    max_upload_bytes: int = Field(default=25 * 1_048_576, ge=1024)
+    metrics_token: SecretStr | None = None
+
+    # Sessions and authentication.
+    session_idle_hours: float = Field(default=12.0, gt=0)
+    session_absolute_days: float = Field(default=7.0, gt=0)
+    mfa_pending_minutes: float = Field(default=10.0, gt=0)
+    secret_encryption_key: SecretStr | None = None
+    password_hash_time_cost: int = Field(default=RFC_9106_LOW_MEMORY.time_cost, ge=1)
+    password_hash_memory_kib: int = Field(default=RFC_9106_LOW_MEMORY.memory_cost, ge=8)
+    password_hash_parallelism: int = Field(default=RFC_9106_LOW_MEMORY.parallelism, ge=1)
+    lockout_threshold: int = Field(default=5, ge=1)
+    lockout_base_seconds: float = Field(default=60.0, gt=0)
+    lockout_max_seconds: float = Field(default=3600.0, gt=0)
+    verify_email_token_hours: float = Field(default=24.0, gt=0)
+    reset_password_token_minutes: float = Field(default=60.0, gt=0)
+    invitation_token_days: float = Field(default=7.0, gt=0)
+
+    # Rate limits (Postgres token buckets).
+    rate_limit_login_ip: RateLimitRule = RateLimitRule(capacity=30, refill_per_second=30 / 600)
+    rate_limit_login_account: RateLimitRule = RateLimitRule(capacity=10, refill_per_second=10 / 900)
+    rate_limit_register_ip: RateLimitRule = RateLimitRule(capacity=10, refill_per_second=10 / 3600)
+    rate_limit_email_send: RateLimitRule = RateLimitRule(capacity=3, refill_per_second=3 / 3600)
+    rate_limit_mfa_session: RateLimitRule = RateLimitRule(capacity=10, refill_per_second=10 / 600)
+    rate_limit_upload_org: RateLimitRule = RateLimitRule(capacity=30, refill_per_second=30 / 3600)
+
+    # Email.
+    email_backend: Literal["smtp", "file"] = "file"
+    email_outbox_dir: Path = Path("var/outbox")
+    email_from: str = "Stockwright <no-reply@localhost>"
+    smtp_host: str = "localhost"
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0)
+
+    # Billing (Stripe is optional; without keys billing endpoints answer 503 billing_unavailable).
+    stripe_secret_key: SecretStr | None = None
+    stripe_webhook_secret: SecretStr | None = None
+    stripe_price_team: str | None = None
+    stripe_price_business: str | None = None
+    stripe_api_base: str = "https://api.stripe.com"
+    stripe_webhook_tolerance_seconds: int = Field(default=300, ge=1)
+    stripe_timeout_seconds: float = Field(default=10.0, gt=0)
+
+    # Storage.
+    artifact_dir: Path = Path("var/artifacts")
+
+    # Worker (ARCHITECTURE §6).
+    worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
+    job_heartbeat_seconds: float = Field(default=15.0, gt=0)
+    job_stale_seconds: float = Field(default=120.0, gt=0)
+    job_backoff_base_seconds: float = Field(default=30.0, ge=0)
+    worker_shutdown_grace_seconds: float = Field(default=30.0, ge=0)
+    worker_start_method: Literal["spawn", "forkserver", "fork"] = "spawn"
+    # Product modules imported at worker start-up, after the platform handlers; each registers its handlers
+    # (stockwright.app.worker.registry).
+    worker_handler_modules: tuple[str, ...] = ()
+
+    _ephemeral_key: bytes | None = PrivateAttr(default=None)
+
+    @field_validator("database_url", "migration_database_url", mode="before")
+    @classmethod
+    def _normalise_db(cls, value: object) -> object:
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if isinstance(raw, str):
+            return SecretStr(_normalise_database_url(raw))
+        return value
+
+    @field_validator("app_origin")
+    @classmethod
+    def _validate_origin(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError("APP_ORIGIN must be an absolute http(s) URL")
+        if parts.path not in {"", "/"} or parts.query or parts.fragment or parts.username:
+            raise ValueError("APP_ORIGIN must be a bare origin (scheme://host[:port])")
+        return f"{parts.scheme}://{parts.netloc}".lower()
+
+    @field_validator("secret_encryption_key")
+    @classmethod
+    def _validate_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            decode_encryption_key(value.get_secret_value())
+        return value
+
+    @field_serializer(
+        "database_url",
+        "migration_database_url",
+        "metrics_token",
+        "secret_encryption_key",
+        "smtp_password",
+        "stripe_secret_key",
+        "stripe_webhook_secret",
+        when_used="json",
+    )
+    def _serialise_secret(self, value: SecretStr | None, info: FieldSerializationInfo) -> str | None:
+        """Secrets stay masked in JSON unless the caller passes ``context={"reveal_secrets": True}``
+        (used only to hand settings to worker child processes)."""
+        if value is None:
+            return None
+        context = info.context
+        if isinstance(context, dict) and context.get("reveal_secrets") is True:
+            return value.get_secret_value()
+        return str(value)
+
+    @model_validator(mode="after")
+    def _refuse_unsafe_production(self) -> Self:
+        if self.environment is not Environment.PRODUCTION:
+            return self
+        problems: list[str] = []
+        if self.secret_encryption_key is None:
+            problems.append("SECRET_ENCRYPTION_KEY is required")
+        else:
+            key = decode_encryption_key(self.secret_encryption_key.get_secret_value())
+            if len(set(key)) < _MIN_DISTINCT_KEY_BYTES:
+                problems.append("SECRET_ENCRYPTION_KEY is weak (not random)")
+        if self.email_backend == "file":
+            problems.append("the file email outbox is for development only")
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE must be true")
+        if not self.app_origin.startswith("https://"):
+            problems.append("APP_ORIGIN must use https")
+        if self.database_user in _FORBIDDEN_PRODUCTION_DB_USERS:
+            problems.append(
+                "DATABASE_URL must use the least-privileged runtime role, not the owner/superuser"
+            )
+        if self.debug:
+            problems.append("DEBUG must be false")
+        if (
+            self.password_hash_time_cost < RFC_9106_LOW_MEMORY.time_cost
+            or self.password_hash_memory_kib < RFC_9106_LOW_MEMORY.memory_cost
+        ):
+            problems.append("password hashing parameters are below the RFC 9106 low-memory profile")
+        if problems:
+            raise ValueError("unsafe production configuration: " + "; ".join(problems))
+        return self
+
+    def model_post_init(self, context: object, /) -> None:
+        if self.secret_encryption_key is None and self.environment is not Environment.PRODUCTION:
+            self._ephemeral_key = os.urandom(ENCRYPTION_KEY_BYTES)
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment is Environment.PRODUCTION
+
+    @property
+    def encryption_key_is_ephemeral(self) -> bool:
+        return self._ephemeral_key is not None
+
+    @cached_property
+    def encryption_key(self) -> bytes:
+        """The AES-256 key; development and test fall back to a per-process random key."""
+        if self.secret_encryption_key is not None:
+            return decode_encryption_key(self.secret_encryption_key.get_secret_value())
+        if self._ephemeral_key is None:  # unreachable: production validation requires the key
+            raise RuntimeError("SECRET_ENCRYPTION_KEY is not configured")
+        return self._ephemeral_key
+
+    @property
+    def database_user(self) -> str | None:
+        return make_url(self.database_url.get_secret_value()).username
+
+    @property
+    def sqlalchemy_url(self) -> URL:
+        return make_url(self.database_url.get_secret_value())
+
+    @property
+    def session_cookie_name(self) -> str:
+        # The __Host- prefix requires Secure, Path=/ and no Domain; browsers drop it over plain http.
+        return "__Host-sw_session" if self.cookie_secure else "sw_session"
+
+    @property
+    def stripe_configured(self) -> bool:
+        return self.stripe_secret_key is not None and self.stripe_webhook_secret is not None
+
+    def stripe_price_for(self, plan: str) -> str | None:
+        return {"team": self.stripe_price_team, "business": self.stripe_price_business}.get(plan)
