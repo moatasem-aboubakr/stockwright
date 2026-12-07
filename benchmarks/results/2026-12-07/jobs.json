@@ -1,0 +1,216 @@
+{
+  "benchmark": "jobs",
+  "label": null,
+  "command": "python -m benchmarks.jobs",
+  "environment": {
+    "captured_at": "2026-12-07T08:42:12+00:00",
+    "python": "3.12.13",
+    "platform": "macOS-26.7.1-arm64-arm-64bit",
+    "uptime": "10:42  up 5 days, 44 mins, 1 user, load averages: 2.71 3.63 3.71",
+    "hw_model": "Mac17,2",
+    "cpu": "Apple M5",
+    "hw_ncpu": 10,
+    "hw_memsize_bytes": 17179869184,
+    "os": "macOS 26.7.1",
+    "postgres": {
+      "server_version": "17.12",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "max_connections": "100"
+    },
+    "postgres_container": {
+      "cpus": 1.0,
+      "memory_bytes": 536870912,
+      "image": "postgres:17-alpine",
+      "docker_context": "colima-p1"
+    }
+  },
+  "measurements": [
+    {
+      "step": "backtest",
+      "params": {
+        "tenant": "demo (42 SKUs)",
+        "families": [
+          "naive",
+          "seasonal_naive",
+          "moving_average",
+          "croston_sba",
+          "tsb",
+          "ets",
+          "lightgbm"
+        ]
+      },
+      "load_before": [
+        5.24,
+        4.56,
+        3.96
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "job_s": 54.089,
+      "result": {
+        "candidate": "4f0f7198-7047-43d8-bdb1-6d0ffe621dac"
+      },
+      "process_wall_s": 55.19,
+      "max_rss_mb": 489.7,
+      "load_after": [
+        4.38,
+        4.45,
+        3.96
+      ],
+      "gate": {
+        "outcome": "promote",
+        "p_value": 0.0011997600479904018
+      }
+    },
+    {
+      "step": "forecast",
+      "params": {
+        "tenant": "demo (42 SKUs)"
+      },
+      "load_before": [
+        4.38,
+        4.45,
+        3.96
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "job_s": 0.179,
+      "result": {
+        "skus": 42,
+        "forecast_run_id": "5d1b4b15-b4f2-4a91-8d01-27b741247b03"
+      },
+      "process_wall_s": 1.27,
+      "max_rss_mb": 254.5,
+      "load_after": [
+        4.38,
+        4.45,
+        3.96
+      ]
+    },
+    {
+      "step": "weekly_cycle",
+      "params": {
+        "tenant": "demo (42 SKUs)"
+      },
+      "load_before": [
+        4.38,
+        4.45,
+        3.96
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "job_s": 0.453,
+      "result": {
+        "demo": "2011-09-12",
+        "demand_rows": 3765,
+        "scored_points": 1,
+        "forecast_skus": 42,
+        "proposal_id": "2741fbd7-3c89-4d9f-8dfd-0f671a01a004"
+      },
+      "process_wall_s": 1.36,
+      "max_rss_mb": 276.2,
+      "load_after": [
+        4.38,
+        4.45,
+        3.96
+      ]
+    },
+    {
+      "step": "backtest",
+      "params": {
+        "tenant": "synthetic (200 SKUs)",
+        "families": [
+          "naive",
+          "seasonal_naive",
+          "moving_average",
+          "croston_sba",
+          "tsb",
+          "ets",
+          "lightgbm"
+        ]
+      },
+      "load_before": [
+        4.38,
+        4.45,
+        3.96
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "job_s": 187.063,
+      "result": {
+        "candidate": "150ebe09-d444-46da-adf6-c3365f634b8f"
+      },
+      "process_wall_s": 188.1,
+      "max_rss_mb": 979.4,
+      "load_after": [
+        2.85,
+        3.67,
+        3.72
+      ],
+      "gate": {
+        "outcome": "promote",
+        "p_value": 0.0005998800239952009
+      }
+    },
+    {
+      "step": "forecast",
+      "params": {
+        "tenant": "synthetic (200 SKUs)"
+      },
+      "load_before": [
+        2.85,
+        3.67,
+        3.72
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "job_s": 0.377,
+      "result": {
+        "skus": 200,
+        "forecast_run_id": "ef4cd2ec-ce96-4b59-80bd-5d5d59b0c2e3"
+      },
+      "process_wall_s": 1.5,
+      "max_rss_mb": 266.9,
+      "load_after": [
+        2.85,
+        3.67,
+        3.72
+      ]
+    },
+    {
+      "step": "weekly_cycle",
+      "params": {
+        "tenant": "synthetic (200 SKUs)"
+      },
+      "load_before": [
+        2.85,
+        3.67,
+        3.72
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "job_s": 0.776,
+      "result": {
+        "demo": null,
+        "demand_rows": 20327,
+        "scored_points": 0,
+        "forecast_skus": 200,
+        "proposal_id": "f9ae6a53-5e21-4584-b905-423187b26218"
+      },
+      "process_wall_s": 1.6,
+      "max_rss_mb": 343.5,
+      "load_after": [
+        2.71,
+        3.63,
+        3.71
+      ]
+    }
+  ],
+  "notes": [],
+  "jobs": {
+    "synthetic_skus": 200,
+    "synthetic_lines": 20000,
+    "families_default": true
+  }
+}

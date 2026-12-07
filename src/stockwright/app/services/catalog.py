@@ -45,7 +45,7 @@ EDITABLE_FIELDS: Final[tuple[str, ...]] = (
     "active",
 )
 
-_CATALOG_SQL: Final[str] = """
+_CATALOG_CTES: Final[str] = """
 WITH bounds AS (
     SELECT max(week) AS panel_end FROM demand_weekly WHERE org_id = :org
 ), stats AS (
@@ -96,16 +96,31 @@ WITH bounds AS (
       LEFT JOIN inventory i ON i.sku = p.sku
      WHERE p.org_id = :org
 )
+"""
+_CATALOG_SQL: Final[str] = (
+    _CATALOG_CTES
+    + """
 SELECT *, count(*) OVER () AS total_count
   FROM catalog
  WHERE (CAST(:pattern AS text) IS NULL
         OR sku ILIKE :pattern ESCAPE '\\'
         OR description ILIKE :pattern ESCAPE '\\')
    AND (CAST(:cls AS text) IS NULL OR cls = :cls)
-   AND (CAST(:sku AS text) IS NULL OR sku = :sku)
  ORDER BY {order}
  LIMIT :limit OFFSET :offset
 """
+)
+# One SKU has its own statement. Sharing the page statement (with an "all SKUs or this one" predicate) let a
+# connection's cached generic plan, settled by page requests, compute every SKU's statistics for a single SKU;
+# a plain equality is pushed into the per-SKU aggregates in every plan (docs/benchmarks/BENCHMARKS.md).
+_CATALOG_ENTRY_SQL: Final[str] = (
+    _CATALOG_CTES
+    + """
+SELECT *, 1 AS total_count
+  FROM catalog
+ WHERE sku = :sku
+"""
+)
 
 
 @dataclass(frozen=True)
@@ -177,7 +192,6 @@ def list_catalog(
             "cv2_cutoff": CV2_CUTOFF,
             "pattern": _like_pattern(query),
             "cls": demand_class,
-            "sku": None,
             "limit": limit,
             "offset": offset,
         },
@@ -191,17 +205,8 @@ def catalog_entry(db: Session, settings: Settings, org_id: uuid.UUID, sku: str) 
     bind_tenant(db, org_id)
     row = (
         db.execute(
-            text(_CATALOG_SQL.format(order=SORTS["sku"])),
-            {
-                "org": org_id,
-                "adi_cutoff": ADI_CUTOFF,
-                "cv2_cutoff": CV2_CUTOFF,
-                "pattern": None,
-                "cls": None,
-                "sku": sku,
-                "limit": 1,
-                "offset": 0,
-            },
+            text(_CATALOG_ENTRY_SQL),
+            {"org": org_id, "adi_cutoff": ADI_CUTOFF, "cv2_cutoff": CV2_CUTOFF, "sku": sku},
         )
         .mappings()
         .one_or_none()

@@ -1,0 +1,651 @@
+{
+  "benchmark": "scale",
+  "label": "before",
+  "command": "python -m benchmarks.scale --label before",
+  "environment": {
+    "captured_at": "2026-12-07T08:25:26+00:00",
+    "python": "3.12.13",
+    "platform": "macOS-26.7.1-arm64-arm-64bit",
+    "uptime": "10:25  up 5 days, 27 mins, 1 user, load averages: 3.68 3.43 3.67",
+    "hw_model": "Mac17,2",
+    "cpu": "Apple M5",
+    "hw_ncpu": 10,
+    "hw_memsize_bytes": 17179869184,
+    "os": "macOS 26.7.1",
+    "postgres": {
+      "server_version": "17.12",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "max_connections": "100"
+    },
+    "postgres_container": {
+      "cpus": 1.0,
+      "memory_bytes": 536870912,
+      "image": "postgres:17-alpine",
+      "docker_context": "colima-p1"
+    }
+  },
+  "measurements": [
+    {
+      "step": "ingest_bulk",
+      "params": {
+        "lines": 10000,
+        "skus": 200,
+        "upload_lines": 9900,
+        "gz_bytes": 100412
+      },
+      "load_before": [
+        2.83,
+        3.22,
+        3.62
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "upload_id": "2cd64679-df75-4ff6-9df0-2e84be9292fa",
+        "status": "accepted",
+        "rows_accepted": 9897,
+        "rows_quarantined": 3
+      },
+      "wall_s": 0.5696,
+      "rss_start_mb": 283.1,
+      "rss_peak_mb": 298.1,
+      "rss_growth_mb": 15.1,
+      "load_after": [
+        2.83,
+        3.22,
+        3.62
+      ]
+    },
+    {
+      "step": "ingest_reference",
+      "params": {
+        "lines": 10000,
+        "skus": 200,
+        "stored_lines": 9900
+      },
+      "load_before": [
+        2.83,
+        3.22,
+        3.62
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "known_order_ids_loaded": 2475,
+        "sku_stats_rows": 200
+      },
+      "wall_s": 0.0105,
+      "rss_start_mb": 297.2,
+      "rss_peak_mb": 297.3,
+      "rss_growth_mb": 0.2,
+      "load_after": [
+        2.83,
+        3.22,
+        3.62
+      ]
+    },
+    {
+      "step": "ingest_incremental",
+      "params": {
+        "lines": 10000,
+        "skus": 200,
+        "upload_lines": 100,
+        "stored_lines": 9900
+      },
+      "load_before": [
+        2.83,
+        3.22,
+        3.62
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "upload_id": "675846e0-893f-47eb-86c7-d8a4737ea35e",
+        "status": "accepted",
+        "rows_accepted": 100,
+        "rows_quarantined": 0
+      },
+      "wall_s": 0.0383,
+      "rss_start_mb": 297.3,
+      "rss_peak_mb": 298.0,
+      "rss_growth_mb": 0.8,
+      "load_after": [
+        2.83,
+        3.22,
+        3.62
+      ]
+    },
+    {
+      "step": "rebuild_demand",
+      "params": {
+        "lines": 10000,
+        "skus": 200,
+        "stored_lines": 10000
+      },
+      "load_before": [
+        2.83,
+        3.22,
+        3.62
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "rows": 19769,
+        "skus": 200,
+        "weeks": 104
+      },
+      "wall_s": 2.0303,
+      "rss_start_mb": 298.0,
+      "rss_peak_mb": 306.3,
+      "rss_growth_mb": 8.3,
+      "load_after": [
+        3.01,
+        3.25,
+        3.63
+      ]
+    },
+    {
+      "step": "setup_backtest",
+      "params": {
+        "lines": 10000,
+        "skus": 200,
+        "families": [
+          "moving_average"
+        ]
+      },
+      "load_before": [
+        3.01,
+        3.25,
+        3.63
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 1.5787,
+      "rss_start_mb": 303.3,
+      "rss_peak_mb": 552.4,
+      "rss_growth_mb": 249.1,
+      "load_after": [
+        3.01,
+        3.25,
+        3.63
+      ],
+      "result": {
+        "candidate": "84d2000c-2565-4646-b7e3-fd81aaebdf6b"
+      }
+    },
+    {
+      "step": "setup_forecast",
+      "params": {
+        "lines": 10000,
+        "skus": 200
+      },
+      "load_before": [
+        3.01,
+        3.25,
+        3.63
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 0.1147,
+      "rss_start_mb": 558.0,
+      "rss_peak_mb": 558.6,
+      "rss_growth_mb": 0.6,
+      "load_after": [
+        3.01,
+        3.25,
+        3.63
+      ],
+      "result": {
+        "skus": 200
+      }
+    },
+    {
+      "step": "build_proposal",
+      "params": {
+        "lines": 10000,
+        "skus": 200,
+        "sample_paths": 500
+      },
+      "load_before": [
+        3.01,
+        3.25,
+        3.63
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "lines": 200,
+        "skipped": 0
+      },
+      "wall_s": 0.1234,
+      "rss_start_mb": 558.8,
+      "rss_peak_mb": 577.4,
+      "rss_growth_mb": 18.6,
+      "load_after": [
+        3.01,
+        3.25,
+        3.63
+      ]
+    },
+    {
+      "step": "ingest_bulk",
+      "params": {
+        "lines": 100000,
+        "skus": 1000,
+        "upload_lines": 98908,
+        "gz_bytes": 1024323
+      },
+      "load_before": [
+        3.01,
+        3.25,
+        3.63
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "upload_id": "0eb278c4-0666-46f8-91b5-5121ebb0a254",
+        "status": "accepted",
+        "rows_accepted": 98905,
+        "rows_quarantined": 3
+      },
+      "wall_s": 5.4846,
+      "rss_start_mb": 591.2,
+      "rss_peak_mb": 674.9,
+      "rss_growth_mb": 83.8,
+      "load_after": [
+        3.57,
+        3.36,
+        3.66
+      ]
+    },
+    {
+      "step": "ingest_reference",
+      "params": {
+        "lines": 100000,
+        "skus": 1000,
+        "stored_lines": 98908
+      },
+      "load_before": [
+        3.57,
+        3.36,
+        3.66
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "known_order_ids_loaded": 24727,
+        "sku_stats_rows": 999
+      },
+      "wall_s": 0.0628,
+      "rss_start_mb": 618.6,
+      "rss_peak_mb": 618.8,
+      "rss_growth_mb": 0.2,
+      "load_after": [
+        3.57,
+        3.36,
+        3.66
+      ]
+    },
+    {
+      "step": "ingest_incremental",
+      "params": {
+        "lines": 100000,
+        "skus": 1000,
+        "upload_lines": 1092,
+        "stored_lines": 98908
+      },
+      "load_before": [
+        3.57,
+        3.36,
+        3.66
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "upload_id": "972569fb-8cfa-4964-8a24-94166bb08aa6",
+        "status": "accepted",
+        "rows_accepted": 1092,
+        "rows_quarantined": 0
+      },
+      "wall_s": 0.2005,
+      "rss_start_mb": 618.8,
+      "rss_peak_mb": 624.5,
+      "rss_growth_mb": 5.7,
+      "load_after": [
+        3.57,
+        3.36,
+        3.66
+      ]
+    },
+    {
+      "step": "rebuild_demand",
+      "params": {
+        "lines": 100000,
+        "skus": 1000,
+        "stored_lines": 100000
+      },
+      "load_before": [
+        3.57,
+        3.36,
+        3.66
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "rows": 101151,
+        "skus": 999,
+        "weeks": 104
+      },
+      "wall_s": 10.2157,
+      "rss_start_mb": 624.4,
+      "rss_peak_mb": 641.4,
+      "rss_growth_mb": 17.0,
+      "load_after": [
+        3.87,
+        3.43,
+        3.69
+      ]
+    },
+    {
+      "step": "setup_backtest",
+      "params": {
+        "lines": 100000,
+        "skus": 1000,
+        "families": [
+          "moving_average"
+        ]
+      },
+      "load_before": [
+        3.87,
+        3.43,
+        3.69
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 6.2578,
+      "rss_start_mb": 399.9,
+      "rss_peak_mb": 1366.8,
+      "rss_growth_mb": 966.9,
+      "load_after": [
+        3.72,
+        3.41,
+        3.68
+      ],
+      "result": {
+        "candidate": "84babb67-b3e0-44e5-b8af-410530316aec"
+      }
+    },
+    {
+      "step": "setup_forecast",
+      "params": {
+        "lines": 100000,
+        "skus": 1000
+      },
+      "load_before": [
+        3.72,
+        3.41,
+        3.68
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 0.4469,
+      "rss_start_mb": 916.3,
+      "rss_peak_mb": 936.1,
+      "rss_growth_mb": 19.8,
+      "load_after": [
+        3.5,
+        3.37,
+        3.66
+      ],
+      "result": {
+        "skus": 999
+      }
+    },
+    {
+      "step": "build_proposal",
+      "params": {
+        "lines": 100000,
+        "skus": 1000,
+        "sample_paths": 500
+      },
+      "load_before": [
+        3.5,
+        3.37,
+        3.66
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "lines": 999,
+        "skipped": 0
+      },
+      "wall_s": 0.7203,
+      "rss_start_mb": 937.6,
+      "rss_peak_mb": 1019.0,
+      "rss_growth_mb": 81.4,
+      "load_after": [
+        3.5,
+        3.37,
+        3.66
+      ]
+    },
+    {
+      "step": "ingest_bulk",
+      "params": {
+        "lines": 300000,
+        "skus": 1000,
+        "upload_lines": 296860,
+        "gz_bytes": 3086553
+      },
+      "load_before": [
+        3.5,
+        3.37,
+        3.66
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "upload_id": "9519f28d-15a9-41c3-a4fd-df6ae74255b0",
+        "status": "accepted",
+        "rows_accepted": 296847,
+        "rows_quarantined": 13
+      },
+      "wall_s": 16.42,
+      "rss_start_mb": 1077.9,
+      "rss_peak_mb": 1239.8,
+      "rss_growth_mb": 161.8,
+      "load_after": [
+        3.45,
+        3.36,
+        3.65
+      ]
+    },
+    {
+      "step": "ingest_reference",
+      "params": {
+        "lines": 300000,
+        "skus": 1000,
+        "stored_lines": 296860
+      },
+      "load_before": [
+        3.45,
+        3.36,
+        3.65
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "known_order_ids_loaded": 74215,
+        "sku_stats_rows": 1000
+      },
+      "wall_s": 0.1731,
+      "rss_start_mb": 1001.8,
+      "rss_peak_mb": 1001.8,
+      "rss_growth_mb": 0.0,
+      "load_after": [
+        3.45,
+        3.36,
+        3.65
+      ]
+    },
+    {
+      "step": "ingest_incremental",
+      "params": {
+        "lines": 300000,
+        "skus": 1000,
+        "upload_lines": 3140,
+        "stored_lines": 296860
+      },
+      "load_before": [
+        3.45,
+        3.36,
+        3.65
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "upload_id": "d27e0e58-b664-4447-b25d-e322c7c06ec0",
+        "status": "accepted",
+        "rows_accepted": 3140,
+        "rows_quarantined": 0
+      },
+      "wall_s": 0.5603,
+      "rss_start_mb": 1001.9,
+      "rss_peak_mb": 1018.7,
+      "rss_growth_mb": 16.7,
+      "load_after": [
+        3.45,
+        3.36,
+        3.65
+      ]
+    },
+    {
+      "step": "rebuild_demand",
+      "params": {
+        "lines": 300000,
+        "skus": 1000,
+        "stored_lines": 300000
+      },
+      "load_before": [
+        3.45,
+        3.36,
+        3.65
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "rows": 103157,
+        "skus": 1000,
+        "weeks": 104
+      },
+      "wall_s": 9.6096,
+      "rss_start_mb": 720.1,
+      "rss_peak_mb": 886.2,
+      "rss_growth_mb": 166.1,
+      "load_after": [
+        3.99,
+        3.48,
+        3.69
+      ]
+    },
+    {
+      "step": "setup_backtest",
+      "params": {
+        "lines": 300000,
+        "skus": 1000,
+        "families": [
+          "moving_average"
+        ]
+      },
+      "load_before": [
+        3.99,
+        3.48,
+        3.69
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 6.4888,
+      "rss_start_mb": 798.2,
+      "rss_peak_mb": 1634.2,
+      "rss_growth_mb": 836.1,
+      "load_after": [
+        3.68,
+        3.43,
+        3.67
+      ],
+      "result": {
+        "candidate": "71226b13-97f2-439b-857d-4a36c8f78425"
+      }
+    },
+    {
+      "step": "setup_forecast",
+      "params": {
+        "lines": 300000,
+        "skus": 1000
+      },
+      "load_before": [
+        3.68,
+        3.43,
+        3.67
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 0.4415,
+      "rss_start_mb": 1154.4,
+      "rss_peak_mb": 1154.4,
+      "rss_growth_mb": 0.1,
+      "load_after": [
+        3.68,
+        3.43,
+        3.67
+      ],
+      "result": {
+        "skus": 1000
+      }
+    },
+    {
+      "step": "build_proposal",
+      "params": {
+        "lines": 300000,
+        "skus": 1000,
+        "sample_paths": 500
+      },
+      "load_before": [
+        3.68,
+        3.43,
+        3.67
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "result": {
+        "lines": 1000,
+        "skipped": 0
+      },
+      "wall_s": 0.7316,
+      "rss_start_mb": 1157.2,
+      "rss_peak_mb": 1229.3,
+      "rss_growth_mb": 72.0,
+      "load_after": [
+        3.68,
+        3.43,
+        3.67
+      ]
+    }
+  ],
+  "notes": [],
+  "sizes": [
+    {
+      "lines": 10000,
+      "skus": 200
+    },
+    {
+      "lines": 100000,
+      "skus": 1000
+    },
+    {
+      "lines": 300000,
+      "skus": 1000
+    }
+  ]
+}

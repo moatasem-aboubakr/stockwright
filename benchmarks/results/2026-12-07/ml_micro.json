@@ -1,0 +1,178 @@
+{
+  "benchmark": "ml_micro",
+  "label": null,
+  "command": "python -m benchmarks.ml_micro",
+  "environment": {
+    "captured_at": "2026-12-07T08:44:36+00:00",
+    "python": "3.12.13",
+    "platform": "macOS-26.7.1-arm64-arm-64bit",
+    "uptime": "10:44  up 5 days, 46 mins, 1 user, load averages: 2.70 3.39 3.60",
+    "hw_model": "Mac17,2",
+    "cpu": "Apple M5",
+    "hw_ncpu": 10,
+    "hw_memsize_bytes": 17179869184,
+    "os": "macOS 26.7.1",
+    "postgres": {
+      "server_version": "17.12",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "max_connections": "100"
+    },
+    "postgres_container": {
+      "cpus": 1.0,
+      "memory_bytes": 536870912,
+      "image": "postgres:17-alpine",
+      "docker_context": "colima-p1"
+    }
+  },
+  "measurements": [
+    {
+      "step": "paths_order_up_to_chunked",
+      "params": {
+        "skus": 1000,
+        "sample_paths": 500,
+        "horizon": 8,
+        "levels": 15,
+        "chunk": 250,
+        "repeats": 5
+      },
+      "load_before": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "repeat_s": [
+        0.2075,
+        0.235,
+        0.2121,
+        0.2128,
+        0.2272
+      ],
+      "median_s": 0.2128,
+      "min_s": 0.2075,
+      "wall_s": 1.0948,
+      "rss_start_mb": 300.0,
+      "rss_peak_mb": 303.1,
+      "rss_growth_mb": 3.1,
+      "load_after": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "tracemalloc_peak_mb": 92.6
+    },
+    {
+      "step": "paths_order_up_to_single",
+      "params": {
+        "skus": 1000,
+        "sample_paths": 500,
+        "horizon": 8,
+        "levels": 15,
+        "chunk": 1000,
+        "repeats": 5
+      },
+      "load_before": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "repeat_s": [
+        0.2144,
+        0.2336,
+        0.2195,
+        0.2377,
+        0.2473
+      ],
+      "median_s": 0.2336,
+      "min_s": 0.2144,
+      "wall_s": 1.1525,
+      "rss_start_mb": 639.3,
+      "rss_peak_mb": 639.3,
+      "rss_growth_mb": 0.0,
+      "load_after": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "tracemalloc_peak_mb": 339.7
+    },
+    {
+      "step": "calibration_fit",
+      "params": {
+        "rows": 100000,
+        "repeats": 5
+      },
+      "load_before": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "repeat_s": [
+        0.114,
+        0.1081,
+        0.0974,
+        0.1195,
+        0.1009
+      ],
+      "median_s": 0.1081,
+      "min_s": 0.0974,
+      "wall_s": 0.54,
+      "rss_start_mb": 639.8,
+      "rss_peak_mb": 648.7,
+      "rss_growth_mb": 8.9,
+      "load_after": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "tracemalloc_peak_mb": 35.2
+    },
+    {
+      "step": "calibration_apply",
+      "params": {
+        "rows": 100000,
+        "repeats": 5
+      },
+      "load_before": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "repeat_s": [
+        0.0365,
+        0.0369,
+        0.0366,
+        0.0368,
+        0.0356
+      ],
+      "median_s": 0.0366,
+      "min_s": 0.0356,
+      "wall_s": 0.1826,
+      "rss_start_mb": 682.3,
+      "rss_peak_mb": 682.3,
+      "rss_growth_mb": 0.0,
+      "load_after": [
+        2.7,
+        3.39,
+        3.6
+      ],
+      "tracemalloc_peak_mb": 61.0
+    }
+  ],
+  "notes": [],
+  "ml": {
+    "paths_skus": 1000,
+    "sample_paths": 500,
+    "sku_chunk": 250,
+    "calibration_rows": 100000,
+    "repeats": 5
+  }
+}

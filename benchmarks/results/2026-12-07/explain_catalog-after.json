@@ -1,0 +1,193 @@
+{
+  "benchmark": "explain_catalog",
+  "label": "after",
+  "command": "python -m benchmarks.explain_catalog --label after",
+  "environment": {
+    "captured_at": "2026-12-07T08:54:14+00:00",
+    "python": "3.12.13",
+    "platform": "macOS-26.7.1-arm64-arm-64bit",
+    "uptime": "10:54  up 5 days, 56 mins, 1 user, load averages: 2.21 2.53 3.01",
+    "hw_model": "Mac17,2",
+    "cpu": "Apple M5",
+    "hw_ncpu": 10,
+    "hw_memsize_bytes": 17179869184,
+    "os": "macOS 26.7.1",
+    "postgres": {
+      "server_version": "17.12",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "max_connections": "100"
+    },
+    "postgres_container": {
+      "cpus": 1.0,
+      "memory_bytes": 536870912,
+      "image": "postgres:17-alpine",
+      "docker_context": "colima-p1"
+    }
+  },
+  "measurements": [
+    {
+      "step": "catalog_page",
+      "params": {
+        "variant": "schema_as_is",
+        "skus": 1000,
+        "lines": 100000
+      },
+      "load_before": [
+        2.21,
+        2.53,
+        3.01
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "median_ms": 16.84,
+      "min_ms": 16.53,
+      "explain_execution_ms": 31.42,
+      "explain_planning_ms": 0.27,
+      "bounds_cte_ms": 9.74,
+      "bounds_cte_rows": 101085,
+      "wall_s": 0.4217,
+      "load_after": [
+        2.21,
+        2.53,
+        3.01
+      ]
+    },
+    {
+      "step": "catalog_sku",
+      "params": {
+        "variant": "schema_as_is",
+        "skus": 1000,
+        "lines": 100000
+      },
+      "load_before": [
+        2.21,
+        2.53,
+        3.01
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "median_ms": 4.53,
+      "min_ms": 4.43,
+      "explain_execution_ms": 10.02,
+      "explain_planning_ms": 0.19,
+      "bounds_cte_ms": 9.93,
+      "bounds_cte_rows": 101085,
+      "wall_s": 0.1164,
+      "load_after": [
+        2.21,
+        2.53,
+        3.01
+      ]
+    },
+    {
+      "step": "bounds_only",
+      "params": {
+        "variant": "schema_as_is",
+        "skus": 1000,
+        "lines": 100000
+      },
+      "load_before": [
+        2.21,
+        2.53,
+        3.01
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "median_ms": 4.32,
+      "min_ms": 4.19,
+      "explain_execution_ms": 9.97,
+      "explain_planning_ms": 0.03,
+      "bounds_cte_ms": null,
+      "bounds_cte_rows": null,
+      "wall_s": 0.11,
+      "load_after": [
+        2.21,
+        2.53,
+        3.01
+      ]
+    },
+    {
+      "step": "catalog_page",
+      "params": {
+        "variant": "with_index_org_id_week",
+        "skus": 1000,
+        "lines": 100000
+      },
+      "load_before": [
+        2.21,
+        2.53,
+        3.01
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "median_ms": 12.74,
+      "min_ms": 12.64,
+      "explain_execution_ms": 21.81,
+      "explain_planning_ms": 0.25,
+      "bounds_cte_ms": 0.01,
+      "bounds_cte_rows": 1,
+      "wall_s": 0.318,
+      "load_after": [
+        2.21,
+        2.53,
+        3.01
+      ]
+    },
+    {
+      "step": "catalog_sku",
+      "params": {
+        "variant": "with_index_org_id_week",
+        "skus": 1000,
+        "lines": 100000
+      },
+      "load_before": [
+        2.21,
+        2.53,
+        3.01
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "median_ms": 0.38,
+      "min_ms": 0.36,
+      "explain_execution_ms": 0.09,
+      "explain_planning_ms": 0.16,
+      "bounds_cte_ms": 0.01,
+      "bounds_cte_rows": 1,
+      "wall_s": 0.01,
+      "load_after": [
+        2.21,
+        2.53,
+        3.01
+      ]
+    },
+    {
+      "step": "bounds_only",
+      "params": {
+        "variant": "with_index_org_id_week",
+        "skus": 1000,
+        "lines": 100000
+      },
+      "load_before": [
+        2.21,
+        2.53,
+        3.01
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "median_ms": 0.28,
+      "min_ms": 0.23,
+      "explain_execution_ms": 0.01,
+      "explain_planning_ms": 0.02,
+      "bounds_cte_ms": null,
+      "bounds_cte_rows": null,
+      "wall_s": 0.0068,
+      "load_after": [
+        2.21,
+        2.53,
+        3.01
+      ]
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,40 @@
+{
+  "admin_url": "postgresql://postgres:devpostgres@127.0.0.1:54329/postgres",
+  "postgres_container": {"docker_context": "colima-p1", "name": "stockwright-pg"},
+  "load_gate": {"max_load_1m": 8.0, "retries": 3, "wait_seconds": 60},
+  "step_limit_seconds": 60,
+  "scale": {
+    "history_weeks": 104,
+    "sizes": [
+      {"lines": 10000, "skus": 200},
+      {"lines": 100000, "skus": 1000},
+      {"lines": 300000, "skus": 1000}
+    ],
+    "proposal_skus": [200, 1000],
+    "families": ["moving_average"]
+  },
+  "api": {
+    "port": 8130,
+    "catalogue_skus": 1000,
+    "catalogue_lines": 100000,
+    "requests_per_level": 500,
+    "concurrency": [1, 4, 16],
+    "warmup_requests": 50,
+    "login_requests": {"1": 50, "4": 100, "16": 160},
+    "create_proposal_requests": 10,
+    "requests_overrides": {},
+    "families": ["moving_average"]
+  },
+  "jobs": {
+    "synthetic_skus": 200,
+    "synthetic_lines": 20000,
+    "families_default": true
+  },
+  "ml": {
+    "paths_skus": 1000,
+    "sample_paths": 500,
+    "sku_chunk": 250,
+    "calibration_rows": 100000,
+    "repeats": 5
+  }
+}

@@ -1,0 +1,189 @@
+{
+  "benchmark": "profile_backtest",
+  "label": null,
+  "command": "python -m benchmarks.profile_backtest",
+  "environment": {
+    "captured_at": "2026-12-07T08:46:51+00:00",
+    "python": "3.12.13",
+    "platform": "macOS-26.7.1-arm64-arm-64bit",
+    "uptime": "10:46  up 5 days, 49 mins, 1 user, load averages: 2.71 3.23 3.51",
+    "hw_model": "Mac17,2",
+    "cpu": "Apple M5",
+    "hw_ncpu": 10,
+    "hw_memsize_bytes": 17179869184,
+    "os": "macOS 26.7.1",
+    "postgres": {
+      "server_version": "17.12",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "max_connections": "100"
+    },
+    "postgres_container": {
+      "cpus": 1.0,
+      "memory_bytes": 536870912,
+      "image": "postgres:17-alpine",
+      "docker_context": "colima-p1"
+    }
+  },
+  "measurements": [
+    {
+      "step": "backtest_profiled",
+      "params": {
+        "tenant": "demo (42 SKUs)",
+        "families": [
+          "naive",
+          "seasonal_naive",
+          "moving_average",
+          "croston_sba",
+          "tsb",
+          "ets",
+          "lightgbm"
+        ]
+      },
+      "load_before": [
+        3.46,
+        3.44,
+        3.6
+      ],
+      "load_waits": 0,
+      "noisy": false,
+      "wall_s": 52.2321,
+      "rss_start_mb": 274.9,
+      "rss_peak_mb": 526.3,
+      "rss_growth_mb": 251.4,
+      "load_after": [
+        2.71,
+        3.23,
+        3.51
+      ]
+    }
+  ],
+  "notes": [],
+  "top_functions": [
+    {
+      "function": "stockwright/app/services/backtests.py:1293(run_backtest_job)",
+      "calls": 2,
+      "cumulative_s": 50.839
+    },
+    {
+      "function": "stockwright/ml/backtest.py:190(run_backtest)",
+      "calls": 2,
+      "cumulative_s": 42.104
+    },
+    {
+      "function": "stockwright/ml/models/base.py:100(fit)",
+      "calls": 139,
+      "cumulative_s": 39.372
+    },
+    {
+      "function": "lightgbm/basic.py:4198(update)",
+      "calls": 31500,
+      "cumulative_s": 36.507
+    },
+    {
+      "function": "stockwright/app/services/backtests.py:601(compute_backtest)",
+      "calls": 2,
+      "cumulative_s": 7.72
+    },
+    {
+      "function": "stockwright/app/services/backtests.py:823(_final_model)",
+      "calls": 1,
+      "cumulative_s": 7.667
+    },
+    {
+      "function": "stockwright/ml/models/base.py:109(predict)",
+      "calls": 155,
+      "cumulative_s": 4.267
+    },
+    {
+      "function": "stockwright/ml/models/gbm.py:125(_predict)",
+      "calls": 22,
+      "cumulative_s": 2.559
+    },
+    {
+      "function": "lightgbm/basic.py:3691(__init__)",
+      "calls": 105,
+      "cumulative_s": 2.042
+    },
+    {
+      "function": "stockwright/ml/backtest.py:123(_run_model)",
+      "calls": 8,
+      "cumulative_s": 1.949
+    },
+    {
+      "function": "statsforecast/core.py:1518(forecast)",
+      "calls": 66,
+      "cumulative_s": 1.4
+    },
+    {
+      "function": "statsforecast/core.py:819(forecast)",
+      "calls": 66,
+      "cumulative_s": 1.4
+    },
+    {
+      "function": "statsforecast/core.py:148(forecast)",
+      "calls": 66,
+      "cumulative_s": 1.318
+    },
+    {
+      "function": "stockwright/ml/features.py:142(_class_codes)",
+      "calls": 29,
+      "cumulative_s": 1.287
+    },
+    {
+      "function": "stockwright/ml/data/classify.py:52(classify)",
+      "calls": 574,
+      "cumulative_s": 1.12
+    },
+    {
+      "function": "stockwright/ml/features.py:243(training_rows)",
+      "calls": 7,
+      "cumulative_s": 1.108
+    },
+    {
+      "function": "stockwright/ml/models/statistical.py:119(_predict)",
+      "calls": 22,
+      "cumulative_s": 1.027
+    },
+    {
+      "function": "stockwright/ml/features.py:157(_anchor_weeks)",
+      "calls": 1392,
+      "cumulative_s": 1.014
+    },
+    {
+      "function": "statsforecast/models.py:751(forecast)",
+      "calls": 924,
+      "cumulative_s": 0.978
+    },
+    {
+      "function": "statsforecast/ets.py:683(ets_f)",
+      "calls": 924,
+      "cumulative_s": 0.86
+    },
+    {
+      "function": "statsforecast/ets.py:507(etsmodel)",
+      "calls": 2772,
+      "cumulative_s": 0.851
+    },
+    {
+      "function": "lightgbm/basic.py:4821(predict)",
+      "calls": 330,
+      "cumulative_s": 0.847
+    },
+    {
+      "function": "statsforecast/ets.py:418(optimize_ets_target_fn)",
+      "calls": 2772,
+      "cumulative_s": 0.721
+    },
+    {
+      "function": "stockwright/ml/features.py:172(closure_flags)",
+      "calls": 232,
+      "cumulative_s": 0.71
+    },
+    {
+      "function": "stockwright/ml/features.py:163(_new_year_offset)",
+      "calls": 464,
+      "cumulative_s": 0.706
+    }
+  ]
+}
