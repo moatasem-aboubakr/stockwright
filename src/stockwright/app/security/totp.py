@@ -59,7 +59,8 @@ def matching_step(secret: bytes, code: str, unix_time: float, last_used_step: in
     Steps at or before ``last_used_step`` are refused so a code cannot be replayed within its validity window.
     """
     candidate = code.strip().replace(" ", "")
-    if len(candidate) != DIGITS or not candidate.isdigit():
+    # isascii: str.isdigit also accepts other scripts' digits, which compare_digest cannot compare.
+    if len(candidate) != DIGITS or not (candidate.isascii() and candidate.isdigit()):
         return None
     now = time_step(unix_time)
     matched: int | None = None

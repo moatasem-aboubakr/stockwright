@@ -21,7 +21,7 @@ from stockwright.app.models import (
 )
 from stockwright.app.security import sessions
 from stockwright.app.security.tokens import new_token
-from stockwright.app.services import audit, mfa
+from stockwright.app.services import audit, mfa, retention
 from stockwright.app.services.audit import Actor, AuditAction
 from stockwright.app.services.members import lock_org, owner_count
 from stockwright.app.services.orgs import schedule_deletion
@@ -114,6 +114,7 @@ def delete_account(
     db.execute(delete(OneTimeToken).where(OneTimeToken.user_id == user.id))
     db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user.id))
     db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    retention.forget_user_email_jobs(db, user_id=user.id, email=user.email, now=now)
     user.email = f"deleted-{user.id}@deleted.invalid"
     user.display_name = "Deleted user"
     user.password_hash = platform.passwords.hash(new_token())

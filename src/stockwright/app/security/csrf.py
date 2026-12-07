@@ -48,4 +48,6 @@ def request_origin(origin: str | None, referer: str | None) -> str | None:
 
 def origin_allowed(origin: str | None, referer: str | None, app_origin: str) -> bool:
     declared = request_origin(origin, referer)
-    return declared is not None and hmac.compare_digest(declared, app_origin)
+    # Compared as bytes: hmac.compare_digest refuses str holding non-ASCII characters (a TypeError, so a
+    # 500 for a forged header; docs/security/ISSUES.md SEC-02).
+    return declared is not None and hmac.compare_digest(declared.encode(), app_origin.encode())

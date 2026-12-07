@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -88,6 +88,13 @@ def install_error_handlers(app: FastAPI) -> None:
         message = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
         headers = dict(exc.headers) if exc.headers else None
         return _error_response(exc.status_code, _status_code_name(exc.status_code), message, headers=headers)
+
+    @app.exception_handler(DataError)
+    async def unstorable_value(request: Request, exc: DataError) -> JSONResponse:
+        # A value the database cannot represent, such as a NUL character in text: the client's input, not a
+        # server fault (docs/security/ISSUES.md SEC-03).
+        logger.warning("database rejected a request value", extra={"error": type(exc.orig).__name__})
+        return _error_response(400, "invalid_input", "The request contains a value that cannot be stored.")
 
     @app.exception_handler(OperationalError)
     @app.exception_handler(PoolTimeoutError)

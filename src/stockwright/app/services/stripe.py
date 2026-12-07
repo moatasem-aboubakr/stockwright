@@ -36,14 +36,15 @@ def verify_signature(
     signatures: list[str] = []
     for item in header.split(","):
         key, _, value = item.strip().partition("=")
-        if key == "t" and value.isdigit():
+        # ASCII digits of a plausible length: int() refuses other scripts' digits and over 4,300 digits.
+        if key == "t" and value.isascii() and value.isdigit() and len(value) <= 12:
             timestamp = int(value)
         elif key == "v1" and value:
             signatures.append(value)
     if timestamp is None or not signatures:
         raise invalid_signature()
     expected = hmac.new(secret.encode(), f"{timestamp}.".encode() + payload, hashlib.sha256).hexdigest()
-    if not any(hmac.compare_digest(expected, candidate) for candidate in signatures):
+    if not any(hmac.compare_digest(expected.encode(), candidate.encode()) for candidate in signatures):
         raise invalid_signature()
     if abs(now - timestamp) > tolerance_seconds:
         raise BadRequestError("stale_signature", "Webhook timestamp is outside the tolerance window.")

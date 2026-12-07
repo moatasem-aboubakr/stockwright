@@ -166,7 +166,13 @@ class BodySizeLimitMiddleware:
             return
         limit = self._limit(scope["path"])
         declared = Headers(scope=scope).get("content-length")
-        if declared is not None and declared.isdigit() and int(declared) > limit:
+        # ASCII digits only (str.isdigit accepts other scripts), and never int() of thousands of digits.
+        if (
+            declared is not None
+            and declared.isascii()
+            and declared.isdigit()
+            and (len(declared) > 18 or int(declared) > limit)
+        ):
             await _too_large(send, limit)
             return
         received = 0

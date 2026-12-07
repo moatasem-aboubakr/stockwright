@@ -358,7 +358,12 @@ def test_registration_is_rate_limited_per_ip(browser: Browser, settings: Setting
 
 def test_weak_and_malformed_registrations_are_rejected(browser: Browser) -> None:
     weak = browser.post(
-        "/api/v1/auth/register", {"email": unique_email(), "password": "qwertyuiop123", "display_name": "X"}
+        "/api/v1/auth/register",
+        {
+            "email": unique_email(),
+            "password": "qwertyuiop123",  # gitleaks:allow - weak on purpose
+            "display_name": "X",
+        },
     )
     assert error_code(weak) == "weak_password"
     malformed = browser.post("/api/v1/auth/register", {"email": "not-an-email", "password": PASSWORD})
