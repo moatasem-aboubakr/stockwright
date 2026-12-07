@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 if TYPE_CHECKING:
-    from conftest import TestDatabase
+    from db_support import TestDatabase
 
 Tenants = tuple[uuid.UUID, uuid.UUID, uuid.UUID]  # org A, org B, an upload owned by B
 

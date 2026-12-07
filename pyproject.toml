@@ -73,6 +73,10 @@ line-length = 110
 target-version = "py312"
 src = ["src", "tests", "experiments"]
 
+[tool.ruff.format]
+# Markdown code blocks are illustrative contracts laid out for reading; do not reflow them.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL", "N", "C4", "PT", "RET", "TID"]
 ignore = [

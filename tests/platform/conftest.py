@@ -22,7 +22,7 @@ from stockwright.app.main import create_app
 from stockwright.app.models import Membership, Role, User
 
 if TYPE_CHECKING:
-    from conftest import TestDatabase
+    from db_support import TestDatabase
 
 
 @pytest.fixture(scope="session")

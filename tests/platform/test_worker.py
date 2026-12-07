@@ -28,7 +28,7 @@ from stockwright.app.worker.registry import handler_for, register
 from stockwright.app.worker.runner import Worker
 
 if TYPE_CHECKING:
-    from conftest import TestDatabase
+    from db_support import TestDatabase
 
 
 def _enqueue(

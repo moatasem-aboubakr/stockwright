@@ -16,7 +16,7 @@ from platform_support import PASSWORD, unique_email
 from stockwright import cli
 
 if TYPE_CHECKING:
-    from conftest import TestDatabase
+    from db_support import TestDatabase
 
 
 @pytest.fixture

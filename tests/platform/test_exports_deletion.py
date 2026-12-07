@@ -23,7 +23,7 @@ from stockwright.app.services import deletion
 from stockwright.app.storage import org_root
 
 if TYPE_CHECKING:
-    from conftest import TestDatabase
+    from db_support import TestDatabase
 
 
 def _seed_tenant_data(platform: Platform, org_id: uuid.UUID, sku: str) -> None:

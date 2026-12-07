@@ -14,7 +14,7 @@ from stockwright.app.migrate import alembic_config, script_heads, upgrade
 from stockwright.app.models import TENANT_TABLE_NAMES, Base
 
 if TYPE_CHECKING:
-    from conftest import TestDatabase
+    from db_support import TestDatabase
 
 PLATFORM_TABLES_WITH_ORG_ID = {
     "api_keys",
