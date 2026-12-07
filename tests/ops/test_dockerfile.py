@@ -191,6 +191,7 @@ def test_dockerignore_excludes_secrets_and_local_state() -> None:
     for path in (
         "deploy/.env",
         "deploy/.env.postgres",
+        "deploy/.env.migrate",
         ".venv/bin/python",
         "data/interim/online_retail_ii.parquet",
         "web/node_modules/react/index.js",

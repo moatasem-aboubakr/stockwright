@@ -1,7 +1,9 @@
 # Continuous integration (GitHub-hosted runners, free tier).
 #
-# Actions are pinned to major-version tags; Dependabot (.github/dependabot.yml) proposes updates weekly. Pin them
-# to full commit SHAs when the repository's security policy requires it (`gh api repos/<owner>/<action>/commits/<tag>`).
+# Every action is pinned to a full commit SHA, with the release tag it was resolved from in a trailing comment
+# (`uses: owner/repo@<sha> # vX.Y.Z`); tests/ops/test_ci_and_tooling.py rejects any other form. Dependabot
+# (.github/dependabot.yml) proposes updates weekly and keeps the comment in step with the SHA. To re-pin by hand:
+# `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (dereference annotated tags with `git/tags/<sha>`).
 name: ci
 
 on:
@@ -32,8 +34,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
           enable-cache: true
@@ -46,8 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
           enable-cache: true
@@ -73,10 +75,10 @@ jobs:
       STOCKWRIGHT_TEST_DATABASE_URL: postgresql://postgres:devpostgres@127.0.0.1:5432/postgres
       STOCKWRIGHT_TEST_PG_EXEC_HOSTPORT: 127.0.0.1:5432
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: OpenMP runtime for LightGBM
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
           enable-cache: true
@@ -92,7 +94,7 @@ jobs:
           --junitxml=pytest-report.xml
       - name: Upload coverage and test report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-${{ github.run_id }}
           path: |
@@ -106,9 +108,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
           enable-cache: true
@@ -120,8 +122,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
           enable-cache: true
@@ -141,7 +143,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - id: detect
         working-directory: .
         run: |
@@ -152,7 +154,7 @@ jobs:
             echo "::notice::web/package.json or web/package-lock.json missing; skipping web checks"
           fi
       - if: steps.detect.outputs.present == 'true'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: "24"
           cache: npm
@@ -175,7 +177,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       # The gitleaks CLI (MIT) from its official image, so no action licence key is needed for any account type.
@@ -193,16 +195,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: hadolint
         run: docker run --rm -i hadolint/hadolint:v2.12.0 < deploy/Dockerfile
       - name: shellcheck
         run: >-
           docker run --rm -v "$PWD/deploy:/mnt:ro" -w /mnt koalaman/shellcheck:stable
           backup/backup.sh backup/restore.sh postgres/init.sh
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the runtime image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: deploy/Dockerfile
@@ -224,7 +226,7 @@ jobs:
           if [ -f web/package-lock.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
       - name: Build the web image (no push)
         if: steps.web.outputs.present == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: deploy/Dockerfile
@@ -234,7 +236,7 @@ jobs:
           push: false
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
-      - name: Generate deploy/.env and deploy/.env.postgres
+      - name: Generate deploy/.env, deploy/.env.postgres and deploy/.env.migrate
         run: python3 deploy/generate_env.py
       - name: docker compose config (all profiles)
         run: docker compose -f deploy/docker-compose.yml --profile demo --profile ops config --quiet
@@ -262,10 +264,14 @@ jobs:
           curl -fsS -o /dev/null -D - http://127.0.0.1:8080/ | grep -i "content-security-policy: default-src 'self'"
           curl -fsS http://127.0.0.1:8080/api/v1/healthz
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/metrics)" = "404"
-      - name: Backup job writes a verified archive
+      - name: Backup job writes a verified archive (make backup, as an operator on a Linux host)
         run: |
-          mkdir -p deploy/backups && sudo chown 10001:10001 deploy/backups
-          docker compose -f deploy/docker-compose.yml --profile ops run --rm backup
+          # Not root: make backup refuses a backup directory uid 10001 cannot write and prints the fix.
+          if make backup 2>"$RUNNER_TEMP/backup-error.txt"; then echo "make backup must refuse"; exit 1; fi
+          cat "$RUNNER_TEMP/backup-error.txt"
+          grep -q "sudo install -d -o 10001 -g 10001 -m 0700" "$RUNNER_TEMP/backup-error.txt"
+          sudo install -d -o 10001 -g 10001 -m 0700 deploy/backups
+          make backup
           sudo sh -c 'cd deploy/backups/*Z && sha256sum -c SHA256SUMS && cat MANIFEST'
       - name: Service logs
         if: ${{ failure() }}
@@ -282,7 +288,7 @@ jobs:
     env:
       STOCKWRIGHT_E2E_EMAIL: demo@example.com
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - id: detect
         run: |
           if [ -d web/e2e ] && find web/e2e -name '*.spec.ts' -o -name '*.spec.js' | grep -q .; then
@@ -292,13 +298,13 @@ jobs:
             echo "::notice::no Playwright specs under web/e2e; skipping"
           fi
       - if: steps.detect.outputs.present == 'true'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
       - if: steps.detect.outputs.present == 'true'
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - if: steps.detect.outputs.present == 'true'
         name: Start the stack
         run: |
@@ -331,7 +337,7 @@ jobs:
       - if: ${{ failure() && steps.detect.outputs.present == 'true' }}
         run: docker compose -f deploy/docker-compose.yml logs --no-color
       - if: ${{ !cancelled() && steps.detect.outputs.present == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report-${{ github.run_id }}
           path: |

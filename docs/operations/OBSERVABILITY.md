@@ -13,7 +13,7 @@ procedures for each alert are in [RUNBOOK.md](RUNBOOK.md). Architecture referenc
 | HTTP metrics | `GET /api/v1/metrics` (Prometheus text format) | api container only, bearer token required |
 | Worker health | `deploy/healthcheck.py worker`: a database round trip within 5 s (the queue lives in Postgres) | Docker health check of the `worker` service |
 | Queue, jobs, models, coverage | SQL on the `jobs`, `model_versions`, `gate_decisions` and `monitor_points` tables (section 4) | Postgres |
-| Logs | one JSON object per line on stderr (api, worker, migrate) and stdout (web) | `docker compose logs` |
+| Logs | one JSON object per line on stderr (api, worker, seed-demo) and stdout (web); `migrate` writes plain text (`database upgraded to head`, or a traceback on failure) | `docker compose logs` |
 | Container health | `docker compose ps` (health column), `docker inspect` | Docker |
 | Backups | `deploy/backups/<UTC timestamp>/MANIFEST` and directory age | backup host directory |
 
@@ -165,7 +165,7 @@ central store (Loki, CloudWatch, Elasticsearch) by switching the logging driver 
 tails that directory. In development, e-mails are written to the data volume (`/var/stockwright/outbox`) instead
 of being sent.
 
-### 5.2 Application log format (api, worker, migrate)
+### 5.2 Application log format (api, worker, seed-demo)
 
 `STOCKWRIGHT_LOG_JSON=true` (default) writes one JSON object per line (`stockwright.app.logging.JsonFormatter`):
 

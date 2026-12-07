@@ -1,0 +1,145 @@
+# Model card: Stockwright demand forecasts and order proposals
+
+Stockwright does not ship one fixed model. Each organisation (tenant) gets its own **champion**: a forecasting
+family chosen from a fixed ladder on that tenant's own history, wrapped in a conformal calibration layer, then
+turned into replenishment proposals by a decision layer. This card describes that system, how it is evaluated,
+what is known about its performance, and how it is monitored and rolled back.
+
+> **Results status: PENDING.** The pre-registered offline experiments on UCI Online Retail II have not been run
+> yet (they run as Kaggle kernels; see [RUNNING.md](../experiments/RUNNING.md)). This card therefore reports no
+> accuracy, calibration, decision or gate figures. Numbers from local smoke runs test the plumbing on synthetic
+> or tiny data and are **not** results. When the full run exists, its curated report is published under
+> `docs/experiments/results/<run_id>/` and this card will point to it.
+
+## Model details
+
+| | |
+|---|---|
+| Task | probabilistic forecast of weekly unit sales per SKU, horizons 1–8 weeks; then an order-up-to decision per SKU |
+| Output quantiles | 15 levels: 0.01, 0.025, 0.05, 0.1, 0.2, …, 0.9, 0.95, 0.975, 0.99 (`ml/constants.py`) |
+| Model ladder ([ADR-0004](../adr/0004-model-ladder.md)) | `naive`, `seasonal_naive` (lag 52), `moving_average` (8 weeks), `croston_sba`, `tsb`, `ets` (non-seasonal AutoETS), `lightgbm` (global quantile model per tenant, one booster per level), and optionally `chronos2` (zero-shot, when weights are configured; the offline experiments also run `chronos_bolt_small`) |
+| Calibration ([ADR-0005](../adr/0005-conformal-calibration-layer.md)) | split-conformal offsets per quantile level, binned by Syntetos-Boylan class × horizon (`mondrian`), from residuals of the last 8 earlier origins whose targets were observed; small bins fall back to coarser ones. Point models get their whole distribution from this layer |
+| Decision layer | periodic review (R, S): S is a quantile of demand over the protection interval (review period + lead time), estimated by Monte Carlo from sample paths (Gaussian AR(1) copula across horizons) and a discretised-gamma lead time; whole units, MOQ, case packs and a budget cap (ARCHITECTURE §3.8) |
+| Training | per tenant only; never across tenants. Foundation models are not fine-tuned |
+| Artifacts | content-addressed, verified on load; only JSON, LightGBM text and Parquet ([ADR-0008](../adr/0008-safe-artifacts.md)) |
+| Code | `src/stockwright/ml/` (library, shared by product and experiments), `src/stockwright/app/services/` (backtest, registry, forecasting, orders, monitoring) |
+
+## Intended use
+
+- **Users:** small retailers with up to a few thousand SKUs and one to two years of order history, who today
+  reorder with a rule such as "cover N weeks of recent average sales".
+- **Use:** weekly forecasts with honest uncertainty, and **draft** order proposals that a person reviews,
+  edits outside the product if needed, and approves. The product never places orders: an admin approves a
+  proposal and exports a CSV.
+- **Proof before use:** a merchant first runs a backtest on their own history, which compares the families
+  with the merchant's N-weeks rule at matched inventory, before relying on any proposal.
+
+**Out of scope:** automatic ordering without human approval; relying on forecasts for SKUs with little history
+(backtests exclude SKUs with fewer than 13 weeks of history or fewer than 3 weeks with sales by default,
+`BACKTEST_MIN_HISTORY_WEEKS`, `BACKTEST_MIN_NONZERO_WEEKS`, so such SKUs have no backtest evidence); daily or
+intraday decisions, perishables with shelf-life constraints, and new-product launches without history;
+decisions about people (the system forecasts products, not customers).
+
+## Inputs and outputs
+
+- **Inputs:** weekly demand per SKU built from uploaded order lines (sum of quantity per ISO week, known closure
+  weeks flagged), the mean weekly price (a LightGBM feature, relative to the SKU's 26-week median; the future
+  price is never used), the SKU's demand class at the origin, and for decisions: product settings (unit cost,
+  price, MOQ, case pack, lead time), the latest inventory snapshot and the organisation's supply settings
+  (review period, target service level, holding cost rate, budget cap). Uploads pass the ingest contract first
+  (ARCHITECTURE §3.3): bad rows are quarantined with a reason, never silently repaired.
+- **Outputs:** per SKU and horizon, the 15 calibrated quantiles (stored in `forecast_values`) and fan charts;
+  per proposal line: order quantity, order-up-to level, inventory position, expected fill rate and expected cost.
+
+## Evaluation
+
+Two protocols use the same library code:
+
+1. **Offline, pre-registered** ([PREREGISTRATION](../experiments/PREREGISTRATION.md), frozen before any model
+   was fit): Online Retail II ([DATA_CARD](../data/DATA_CARD.md)), three synthetic tenants, 24 weekly origins
+   split into calibration warm-up, development (every choice) and confirmation (headline numbers, touched once);
+   primary metric scaled quantile loss (SQL) over levels 0.1–0.9; coverage of the 80/90/95/98 % intervals; the
+   decision replay against the N-weeks rule at matched inventory; A/A replays and power of the promotion gate;
+   injected ingest faults. Hypotheses H1–H5 are stated in advance and reported whatever the outcome. Deviations
+   from the frozen text are listed in its
+   [Deviations](../experiments/PREREGISTRATION.md#deviations) section.
+   **Results: PENDING** (see the box above).
+2. **In-app backtest per tenant** ([ARCHITECTURE §5.2](../architecture/ARCHITECTURE.md#52-product-rules-backtest-promotion-monitoring)):
+   warm-up, selection and held-out evaluation windows of weekly origins; the family is chosen on the selection
+   window, and every reported figure and the gate's evidence come from the evaluation window only. Intervals are
+   bootstraps over SKUs (fill rate, inventory, loss) and Clopper-Pearson (coverage). Money and lead-time figures
+   the merchant did not supply are simulated and labelled as such.
+
+## Calibration
+
+The conformal layer gives finite-sample coverage only under exchangeability, which weekly demand does not have
+(trend, seasonality, shared shocks). Coverage is therefore **measured, not assumed**: in every backtest, and
+after go-live in monitoring, where a breach triggers rollback. Small bins borrow residuals from coarser bins, so
+rare classes are calibrated with pooled residuals.
+
+## Promotion, monitoring and rollback
+
+- **Promotion gate** ([ADR-0006](../adr/0006-promotion-gate.md), [ADR-0013](../adr/0013-studentised-block-bootstrap-gate.md)):
+  a candidate replaces the champion only if a one-sided studentised moving-block bootstrap on the per-origin
+  difference in SKU-mean SQL rejects "not better" at `GATE_ALPHA · 2^-k` for the k-th look (defaults: α = 0.05,
+  block 3, 5,000 resamples). The first champion must beat the seasonal-naive benchmark the same way. An admin
+  can preview the gate's verdict (`GET …/models/{id}/gate-preview`, nothing recorded) and must approve the
+  promotion (`POST …/promote`); the gate can still refuse it, and an admin cannot override a refusal.
+- **Monitoring:** each weekly cycle scores earlier forecasts against the new actuals (80 % and 95 % coverage,
+  SQL; known closure weeks excluded). Breach rule: over the last 4 scored weeks, the one-sided 99 %
+  Clopper-Pearson upper bound of pooled 80 % coverage below 0.80, with at least 30 SKU-weeks
+  (`MONITOR_WINDOW_WEEKS`, `MONITOR_BREACH_ALPHA`, `MONITOR_MIN_OBSERVATIONS`).
+- **Rollback:** a breach restores the previous champion automatically, records audit entries shown in
+  monitoring, and queues an e-mail to the organisation's owners and admins. Admins can also roll back by hand.
+  A rollback never promotes anything.
+
+## Limitations
+
+- **Results are pending.** Until the pre-registered run is published, nothing here claims that calibrated
+  forecasts beat the N-weeks rule or that coverage holds on real data.
+- **Sales, not demand.** Training data are sales; stockouts in the history make demand look lower than it was
+  (censoring), which biases forecasts and order-up-to levels downwards.
+- **One source dataset.** Offline evidence comes from a single UK online giftware retailer, 2009–2011, with
+  synthetic tenants and simulated costs and lead times ([DATA_CARD](../data/DATA_CARD.md)).
+- **Short evaluation windows.** With the default block of 3 the gate cannot decide with fewer than 6 evaluation
+  origins and practically promotes only from 9 on, so young tenants keep their champion (or get none) longer.
+- **Dependence the statistics ignore.** The breach rule's Clopper-Pearson bound treats SKU-weeks as independent;
+  SKUs share weekly shocks, so the bound overstates precision (a small α limits false alarms; a breach only
+  ever rolls back). Split conformal loses its guarantee under temporal dependence.
+- **Horizon extrapolation.** When review period plus lead time exceeds the 8-week horizon, missing weeks are
+  independent draws from the horizon-8 marginal, and the SKU is flagged `extrapolated`.
+- **Expected fill and cost on a proposal** use a one-review-cycle backorder approximation, not a full simulation.
+- **Foundation models** are optional; the in-app Chronos path has been tested only as "unavailable" (no weights
+  in the test environment).
+- **Demo tenants** use synthetic inventory snapshots and simulated costs and lead times.
+
+## Ethical and operational risks
+
+- **Overconfident forecasts cause stockouts.** If the upper quantiles are too low, order-up-to levels are too
+  low: lost sales for the merchant and unmet needs for their customers. Mitigations: calibration measured in the
+  backtest, live coverage monitoring with automatic rollback, and conservative defaults (target service level in
+  the supply settings, quantiles never used uncalibrated).
+- **Underconfident forecasts tie up cash.** Too-wide intervals inflate stock, holding cost and waste. The
+  backtest shows the inventory each policy needs next to its fill rate, so the trade-off is visible before use.
+- **Automation bias.** People may approve proposals without reading them. The product only drafts; an admin
+  approves, the creator cannot approve their own proposal while another owner or admin exists, every approval
+  and export is audit-logged, and simulated inputs are labelled.
+- **Silent data problems.** Unit-scale jumps, shifted dates, duplicated invoices or schema drift could corrupt
+  forecasts. The ingest contract quarantines or rejects such rows with reason codes instead of repairing them.
+- **Distribution shift.** Abrupt shocks (a pandemic, a new channel, a supplier failure) break the history the
+  models learn from. Monitoring detects coverage loss only after several weeks of evidence; merchants should
+  override proposals when they know the world has changed.
+- **Uneven quality across SKUs.** Intermittent and lumpy SKUs are harder to forecast than smooth ones; metrics
+  are reported per demand class so that weaker segments are visible.
+- **Privacy.** Forecasts use aggregated weekly demand only; customer identifiers are reduced to keyed hashes in
+  the database ([DATA_CARD, Privacy](../data/DATA_CARD.md#privacy)).
+
+## Sources of the figures in this card
+
+- Quantile levels, horizon 8, calibration variant `mondrian`, calibration window 8 and the benchmark families:
+  `.venv/bin/python -c "from stockwright.ml import constants as c; from stockwright.app.services import backtests as b; print(c.LEVELS, c.HORIZON, b.CALIBRATION, b.CALIBRATION_WINDOW, b.BENCHMARK, b.FALLBACK_BENCHMARK)"`
+  (run 2026-12-07) and `sorted(stockwright.ml.models.MODEL_REGISTRY)` for the ladder.
+- Gate, monitoring and backtest defaults (α 0.05, block 3, 5,000 resamples, 4 weeks, α 0.01, 30 SKU-weeks,
+  13 and 3 weeks): `Settings.model_fields` defaults in `src/stockwright/app/config.py`, listed with
+  `.venv/bin/python -c "from stockwright.app.config import Settings; [print(n, f.default) for n, f in Settings.model_fields.items()]"`.
+- Gate thresholds of 6 and 9 evaluation origins: `ml/gate.py` and ADR-0006.

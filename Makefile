@@ -53,7 +53,7 @@ setup: ## Install Python deps from uv.lock (+ web deps if web/ exists) and the g
 		else echo "pre-commit not installed; skipping git hooks (pipx install pre-commit)"; fi
 
 .PHONY: env
-env: ## Create deploy/.env and deploy/.env.postgres with fresh secrets (never overwrites)
+env: ## Create deploy/.env, .env.postgres and .env.migrate with fresh secrets (never overwrites)
 	$(PY) deploy/generate_env.py
 
 .PHONY: lint
@@ -150,11 +150,79 @@ seed-demo: ## Load the demo tenant: make seed-demo DEMO_EMAIL=<e-mail> (password
 		else IFS= read -r password; fi; \
 		printf '%s\n' "$$password" | $(COMPOSE) --profile demo run --rm -T seed-demo seed-demo --email "$(DEMO_EMAIL)" --password-stdin
 
+# The backup container runs as uid 10001 and writes to BACKUP_DIR on the host. Like compose, backup-dir takes
+# BACKUP_DIR from the environment, else from deploy/.env, else ./backups, relative to deploy/ (the compose project
+# directory); deploy/.env is read with compose's rules for quoted values and inline ` # comments`. Docker would create a missing directory owned by root, which uid 10001 cannot write on Linux, so the
+# directory is prepared (as root) or the fix is printed before the job starts. Docker Desktop and colima (macOS,
+# Windows) map file ownership, so there a missing directory is only created.
+BACKUP_UID := 10001
+COMPOSE_DIR := $(patsubst %/,%,$(dir $(COMPOSE_FILE)))
+BACKUP_ENV_FILE ?= $(COMPOSE_DIR)/.env
+BACKUP_HOST_OS ?= $(shell uname -s)
+
+.PHONY: backup-dir
+backup-dir: ## Create BACKUP_DIR for the backup container (uid 10001), or print the command that does
+	@dir="$${BACKUP_DIR:-}"; \
+	if [ -z "$$dir" ] && [ -f "$(BACKUP_ENV_FILE)" ]; then \
+		raw="$$(sed -n 's/^[[:space:]]*BACKUP_DIR[[:space:]]*=[[:space:]]*//p' "$(BACKUP_ENV_FILE)" | tail -n 1)"; \
+		case "$$raw" in \
+			\"*) dir=$${raw#\"}; dir=$${dir%%\"*} ;; \
+			\'*) dir=$${raw#\'}; dir=$${dir%%\'*} ;; \
+			*) dir="$$(printf '%s\n' "$$raw" | sed -e 's/[[:space:]]#.*$$//' -e 's/[[:space:]]*$$//')" ;; \
+		esac; \
+	fi; \
+	dir="$${dir:-./backups}"; \
+	case "$$dir" in /*) ;; *) dir="$(COMPOSE_DIR)/$$dir" ;; esac; \
+	if [ "$(BACKUP_HOST_OS)" != "Linux" ]; then mkdir -p "$$dir"; exit 0; fi; \
+	if [ "$$(id -u)" = "0" ]; then \
+		mkdir -p -m 0700 "$$dir"; chown $(BACKUP_UID):$(BACKUP_UID) "$$dir"; exit 0; \
+	fi; \
+	owner=""; \
+	if [ -d "$$dir" ]; then owner="$$(ls -nd "$$dir" | awk '{print $$3}')"; fi; \
+	if [ "$$owner" = "$(BACKUP_UID)" ]; then exit 0; fi; \
+	if [ -n "$$owner" ]; then problem="is owned by uid $$owner"; else problem="does not exist"; fi; \
+	echo "backup directory $$dir $$problem; the backup container runs as uid $(BACKUP_UID) and must own it." >&2; \
+	quoted="$$(printf '%q' "$$dir")"; \
+	echo "Fix once with: sudo install -d -o $(BACKUP_UID) -g $(BACKUP_UID) -m 0700 $$quoted" >&2; \
+	echo "(an existing directory: sudo chown $(BACKUP_UID):$(BACKUP_UID) $$quoted), or run make backup as root." >&2; \
+	exit 1
+
 .PHONY: backup
-backup: ## pg_dump (custom format) + artifact archive into BACKUP_DIR (default deploy/backups)
+backup: backup-dir ## pg_dump (custom format) + artifact archive into BACKUP_DIR (default deploy/backups)
 	$(COMPOSE) --profile ops run --rm backup
 
 .PHONY: restore
 restore: ## Restore BACKUP=<timestamp> into the (empty) database; see RUNBOOK before running
 	@test -n "$(BACKUP)" || { echo "usage: make restore BACKUP=<timestamp directory name>"; exit 2; }
 	$(COMPOSE) --profile ops run --rm restore /backups/$(BACKUP)
+
+# --------------------------------------------------------------------------------------------------------------
+# Full-stack browser tests (local; needs the Postgres test server, see tests/conftest.py, and Playwright chromium)
+# --------------------------------------------------------------------------------------------------------------
+E2E_ARGS ?=
+.PHONY: e2e-fullstack
+e2e-fullstack: ## Throwaway DB + seeded demo + api + worker + SPA, run the fullstack Playwright specs, tear down
+	$(TEST_ENV) $(PY) scripts/e2e_stack.py -- $(NPM) --prefix web run e2e -- --project=fullstack $(E2E_ARGS)
+
+.PHONY: screenshots
+screenshots: ## Re-shoot docs/screenshots from a throwaway seeded stack, then shrink the PNGs
+	STOCKWRIGHT_SCREENSHOT_DIR=$(CURDIR)/docs/screenshots $(TEST_ENV) $(PY) scripts/e2e_stack.py -- \
+		$(NPM) --prefix web run e2e -- --project=fullstack screenshots.spec.ts
+	$(PY) scripts/e2e_stack.py shrink-png docs/screenshots/*.png
+
+# --------------------------------------------------------------------------------------------------------------
+# Performance benchmarks (local; need the Postgres test server, see docs/benchmarks/BENCHMARKS.md). Results go
+# to benchmarks/results/<UTC date>/ as JSON; the API benchmark uses port 8130 (benchmarks/config.json).
+# --------------------------------------------------------------------------------------------------------------
+BENCH_ENV := HF_HUB_OFFLINE=1 $(ML_ENV)
+
+.PHONY: bench
+bench: ## Scale, ML micro, job and API latency benchmarks (several minutes; mind the machine's load)
+	$(BENCH_ENV) $(PY) -m benchmarks.scale
+	$(BENCH_ENV) $(PY) -m benchmarks.ml_micro
+	$(BENCH_ENV) $(PY) -m benchmarks.jobs
+	$(BENCH_ENV) $(PY) -m benchmarks.api_latency
+
+.PHONY: bench-profile
+bench-profile: ## Profile one demo backtest (cProfile) into benchmarks/results/<date>/profile_backtest.json
+	$(BENCH_ENV) $(PY) -m benchmarks.profile_backtest

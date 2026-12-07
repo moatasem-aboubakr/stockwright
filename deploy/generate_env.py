@@ -1,4 +1,4 @@
-"""Create deploy/.env and deploy/.env.postgres from the examples, with freshly generated secrets.
+"""Create deploy/.env, deploy/.env.postgres and deploy/.env.migrate from the examples, with fresh secrets.
 
 Usage::
 
@@ -6,9 +6,15 @@ Usage::
 
 Generated: the PostgreSQL superuser, owner-role and runtime-role passwords, the two database URLs built
 from them, SECRET_ENCRYPTION_KEY (32 random bytes, base64) and METRICS_TOKEN. Everything else is copied from
-the examples unchanged, so the result stays documented line by line. Files are created with mode 0600 and an
-existing file is never overwritten without ``--force`` (overwriting rotates every secret; read RUNBOOK
-"Secrets" first).
+the examples unchanged, so the result stays documented line by line. Each file holds only what its containers
+need (least privilege):
+
+* ``.env``: runtime settings for api, worker and seed-demo (runtime-role URL, encryption key, metrics token);
+* ``.env.postgres``: superuser and role passwords, for postgres and the backup/restore jobs;
+* ``.env.migrate``: the owner-role URL, the only file the migrate container receives.
+
+Files are created with mode 0600 and an existing file is never overwritten without ``--force`` (overwriting
+rotates every secret; read RUNBOOK "Secrets" first).
 
 Standard library only, so it runs before any dependency is installed. Secrets are never printed.
 """
@@ -103,15 +109,23 @@ def fill_template(template: str, values: Mapping[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+@dataclass(frozen=True)
+class Rendered:
+    env: str
+    postgres: str
+    migrate: str
+
+
 def render(
     env_template: str,
     postgres_template: str,
+    migrate_template: str,
     generated: GeneratedSecrets,
     *,
     origin: str | None = None,
     db_host: str = "postgres",
     db_name: str = "stockwright",
-) -> tuple[str, str]:
+) -> Rendered:
     runtime = {
         "STOCKWRIGHT_DATABASE_URL": database_url("stockwright_api", generated.api_password, db_host, db_name),
         "STOCKWRIGHT_SECRET_ENCRYPTION_KEY": generated.encryption_key,
@@ -123,11 +137,17 @@ def render(
         "POSTGRES_PASSWORD": generated.postgres_password,
         "STOCKWRIGHT_OWNER_PASSWORD": generated.owner_password,
         "STOCKWRIGHT_API_PASSWORD": generated.api_password,
+    }
+    migrate = {
         "STOCKWRIGHT_MIGRATION_DATABASE_URL": database_url(
             "stockwright_owner", generated.owner_password, db_host, db_name
         ),
     }
-    return fill_template(env_template, runtime), fill_template(postgres_template, privileged)
+    return Rendered(
+        env=fill_template(env_template, runtime),
+        postgres=fill_template(postgres_template, privileged),
+        migrate=fill_template(migrate_template, migrate),
+    )
 
 
 def write_private(path: Path, content: str, *, force: bool) -> None:
@@ -149,9 +169,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--postgres-env-file", type=Path, default=DEPLOY_DIR / ".env.postgres")
     parser.add_argument("--env-example", type=Path, default=DEPLOY_DIR / ".env.example")
     parser.add_argument("--postgres-env-example", type=Path, default=DEPLOY_DIR / ".env.postgres.example")
+    parser.add_argument("--migrate-env-file", type=Path, default=DEPLOY_DIR / ".env.migrate")
+    parser.add_argument("--migrate-env-example", type=Path, default=DEPLOY_DIR / ".env.migrate.example")
     args = parser.parse_args(argv)
 
-    targets = (args.env_file, args.postgres_env_file)
+    targets = (args.env_file, args.postgres_env_file, args.migrate_env_file)
     existing = [str(path) for path in targets if path.exists()]
     if existing and not args.force:
         print(
@@ -160,9 +182,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
     try:
-        env_text, postgres_text = render(
+        rendered = render(
             args.env_example.read_text(encoding="utf-8"),
             args.postgres_env_example.read_text(encoding="utf-8"),
+            args.migrate_env_example.read_text(encoding="utf-8"),
             GeneratedSecrets.create(),
             origin=args.origin,
             db_host=args.db_host,
@@ -171,9 +194,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    write_private(args.env_file, env_text, force=args.force)
-    write_private(args.postgres_env_file, postgres_text, force=args.force)
-    print(f"wrote {args.env_file} and {args.postgres_env_file} (mode 0600)")
+    write_private(args.env_file, rendered.env, force=args.force)
+    write_private(args.postgres_env_file, rendered.postgres, force=args.force)
+    write_private(args.migrate_env_file, rendered.migrate, force=args.force)
+    print(f"wrote {args.env_file}, {args.postgres_env_file} and {args.migrate_env_file} (mode 0600)")
     if args.origin is not None and args.origin.startswith("https://"):
         print(
             "production settings applied: set STOCKWRIGHT_SMTP_* and STOCKWRIGHT_EMAIL_FROM before starting"

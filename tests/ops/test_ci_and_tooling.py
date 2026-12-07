@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import shutil
@@ -63,15 +64,75 @@ def test_workflows_are_least_privilege_and_cancel_superseded_runs(path: Path) ->
         assert job.get("timeout-minutes"), f"{path.name}:{name} needs a timeout"
 
 
+# `uses: owner/repo[/path]@<full commit SHA> # vX.Y.Z`: a tag can be moved to other code after review, a
+# commit SHA cannot; the comment records the release the SHA was resolved from (Dependabot updates both).
+_PINNED_USES = re.compile(
+    r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?)@(?P<sha>[0-9a-f]{40})"
+    r"[ \t]+#[ \t]+(?P<tag>v\d+\.\d+\.\d+)[ \t]*"
+)
+_USES_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)?uses:[ \t]*(?P<value>.*)$", re.M)
+
+
+def _uses_in_yaml(workflow: dict[str, Any]) -> list[str]:
+    """Every ``uses`` value of a parsed workflow: reusable-workflow jobs and job steps."""
+    found: list[str] = []
+    for job in workflow["jobs"].values():
+        if "uses" in job:
+            found.append(job["uses"])
+        found.extend(step["uses"] for step in job.get("steps", []) if "uses" in step)
+    return found
+
+
+def _pin_problems(text: str) -> list[str]:
+    return [
+        match["value"].strip()
+        for match in _USES_LINE.finditer(text)
+        if _PINNED_USES.fullmatch(match["value"].strip()) is None
+    ]
+
+
 @pytest.mark.parametrize("path", workflow_files(), ids=lambda p: p.name)
-def test_actions_are_pinned_to_a_release(path: Path) -> None:
-    for ref in re.findall(r"uses:\s*([^\s#]+)", path.read_text()):
-        repository, _, version = ref.partition("@")
-        assert version, f"{ref}: unpinned action"
-        assert re.fullmatch(r"v\d+(\.\d+){0,2}|[0-9a-f]{40}", version), (
-            f"{ref}: pin a release tag or a commit SHA"
-        )
-        assert "/" in repository
+def test_actions_are_pinned_to_a_full_commit_sha(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    problems = _pin_problems(text)
+    assert not problems, f"{path.name}: write `uses: owner/repo@<40-hex commit sha> # vX.Y.Z`: {problems}"
+    # The line scan must see every `uses` the YAML parser sees (no flow-style mappings slipping past it).
+    pinned = {match["value"].split("#")[0].strip() for match in _USES_LINE.finditer(text)}
+    in_yaml = _uses_in_yaml(load(path))
+    assert in_yaml, f"{path.name}: no actions found"
+    assert set(in_yaml) <= pinned, sorted(set(in_yaml) - pinned)
+
+
+def test_one_action_is_pinned_to_one_commit_everywhere() -> None:
+    pins: dict[str, set[tuple[str, str]]] = {}
+    for path in workflow_files():
+        for match in _USES_LINE.finditer(path.read_text(encoding="utf-8")):
+            parsed = _PINNED_USES.fullmatch(match["value"].strip())
+            assert parsed is not None
+            repository = "/".join(parsed["action"].split("/")[:2])
+            pins.setdefault(repository, set()).add((parsed["sha"], parsed["tag"]))
+    mixed = {repository: sorted(found) for repository, found in pins.items() if len(found) > 1}
+    assert not mixed, f"the same action is pinned to different commits: {mixed}"
+
+
+def test_pin_check_rejects_tags_short_shas_and_missing_comments() -> None:
+    sha = "fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+    good = (
+        f"      - uses: actions/checkout@{sha} # v5.1.0\n"
+        f"        uses: github/codeql-action/init@{sha} # v4.39.5"
+    )
+    assert _pin_problems(good) == []
+    for bad in (
+        "      - uses: actions/checkout@v5",
+        "      - uses: actions/checkout@v5.1.0",
+        f"      - uses: actions/checkout@{sha}",
+        f"      - uses: actions/checkout@{sha[:12]} # v5.1.0",
+        f"      - uses: actions/checkout@{sha} # v5",
+        f"      - uses: actions/checkout@{sha.upper()} # v5.1.0",
+        "      - uses: docker://alpine:3.20",
+        "      - uses: ./.github/actions/local",
+    ):
+        assert _pin_problems(bad) == [bad.split("uses:")[1].strip()], bad
 
 
 # Contexts GitHub Actions makes available per key (docs: "Contexts reference", context availability).
@@ -215,6 +276,108 @@ def test_restore_target_requires_a_backup_name() -> None:
     )
     assert result.returncode != 0
     assert "usage: make restore BACKUP=" in result.stdout
+
+
+def _make_backup(
+    tmp_path: Path, *variables: str, target: str = "backup", backup_dir: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a backup target against a scratch compose directory; DOCKER=echo records the compose call."""
+    environment = {key: value for key, value in os.environ.items() if key != "BACKUP_DIR"}
+    if backup_dir is not None:
+        environment["BACKUP_DIR"] = backup_dir
+    return subprocess.run(  # noqa: S603 - fixed arguments
+        [  # noqa: S607 - make from PATH
+            "make",
+            target,
+            "DOCKER=echo",
+            f"COMPOSE_FILE={tmp_path / 'deploy' / 'docker-compose.yml'}",
+            *variables,
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+    )
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+def test_backup_creates_the_directory_from_deploy_env_relative_to_deploy(tmp_path: Path) -> None:
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / ".env").write_text("WEB_PORT=8080\nBACKUP_DIR='./nightly'\n")
+    result = _make_backup(tmp_path, "BACKUP_HOST_OS=Darwin")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "deploy" / "nightly").is_dir()
+    assert "--profile ops run --rm backup" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+def test_backup_dir_from_the_environment_wins_and_defaults_apply(tmp_path: Path) -> None:
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / ".env").write_text("BACKUP_DIR=./from-env-file\n")
+    chosen = tmp_path / "elsewhere"
+    result = _make_backup(tmp_path, "BACKUP_HOST_OS=Darwin", target="backup-dir", backup_dir=str(chosen))
+    assert result.returncode == 0, result.stderr
+    assert chosen.is_dir()
+    assert not (tmp_path / "deploy" / "from-env-file").exists()
+
+    (tmp_path / "deploy" / ".env").write_text("WEB_PORT=8080\n")
+    assert _make_backup(tmp_path, "BACKUP_HOST_OS=Darwin", target="backup-dir").returncode == 0
+    assert (tmp_path / "deploy" / "backups").is_dir()
+
+
+# deploy/.env lines and the directory `docker compose config` resolves for ${BACKUP_DIR} (checked with Docker
+# Compose v2): an unquoted value ends at ` #` (inline comment), a quoted value keeps everything inside its
+# quotes.
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("BACKUP_DIR=./nightly # kept 14 days", "nightly"),
+        ('BACKUP_DIR="./dbl#x" # comment', "dbl#x"),
+        ("BACKUP_DIR=./a#b", "a#b"),
+        ("BACKUP_DIR='./single q'", "single q"),
+    ],
+)
+def test_backup_dir_reads_deploy_env_like_compose(tmp_path: Path, line: str, expected: str) -> None:
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / ".env").write_text(f"WEB_PORT=8080\n{line}\n")
+    result = _make_backup(tmp_path, "BACKUP_HOST_OS=Darwin", target="backup-dir")
+    assert result.returncode == 0, result.stderr
+    created = sorted(path.name for path in (tmp_path / "deploy").iterdir() if path.is_dir())
+    assert created == [expected]
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the target fixes the owner itself")
+def test_backup_dir_fix_command_is_shell_quoted(tmp_path: Path) -> None:
+    """The printed command must act on the one directory even when its path holds a space."""
+    target = tmp_path / "with space" / "backups"
+    result = _make_backup(tmp_path, "BACKUP_HOST_OS=Linux", target="backup-dir", backup_dir=str(target))
+    assert result.returncode != 0
+    command = next(line for line in result.stderr.splitlines() if "sudo install" in line)
+    assert shlex.split(command.split("Fix once with: ", 1)[1])[-1] == str(target)
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the target fixes the owner itself")
+def test_backup_on_linux_explains_how_to_create_the_directory(tmp_path: Path) -> None:
+    """Docker would create the missing directory owned by root, unwritable for uid 10001: stop before that."""
+    (tmp_path / "deploy").mkdir()
+    target = tmp_path / "deploy" / "backups"
+    result = _make_backup(tmp_path, "BACKUP_HOST_OS=Linux")
+    assert result.returncode != 0
+    assert "does not exist" in result.stderr
+    assert f"sudo install -d -o 10001 -g 10001 -m 0700 {target}" in result.stderr.replace("/./", "/")
+    assert "--profile ops run" not in result.stdout, "the backup job must not start"
+    assert not target.exists()
+
+    target.mkdir()
+    result = _make_backup(tmp_path, "BACKUP_HOST_OS=Linux")
+    assert result.returncode != 0
+    assert f"is owned by uid {os.getuid()}" in result.stderr
+    assert "sudo chown 10001:10001" in result.stderr
+    assert "--profile ops run" not in result.stdout
 
 
 # `docker compose run` options that take a value (the rest are flags).

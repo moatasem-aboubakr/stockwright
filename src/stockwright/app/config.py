@@ -83,7 +83,11 @@ def _normalise_database_url(raw: str) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="STOCKWRIGHT_", extra="ignore", frozen=True)
+    # hide_input_in_errors: a rejected value (a database URL with its password, a malformed key) must not be
+    # echoed into start-up errors and logs (docs/security/ISSUES.md SEC-04).
+    model_config = SettingsConfigDict(
+        env_prefix="STOCKWRIGHT_", extra="ignore", frozen=True, hide_input_in_errors=True
+    )
 
     environment: Environment = Environment.DEVELOPMENT
     debug: bool = False
@@ -177,7 +181,11 @@ class Settings(BaseSettings):
 
     # Product: in-app backtest protocol (a bounded version of PREREGISTRATION §3).
     backtest_families: tuple[str, ...] = IN_APP_FAMILIES
+    # Scored = the held-out evaluation window (metrics and gate evidence); selection = the earlier window the
+    # family is chosen on (services/backtests.py). The gate practically promotes only from 3 * GATE_BLOCK
+    # scored origins on.
     backtest_scored_origins: int = Field(default=12, ge=6, le=52)
+    backtest_selection_origins: int = Field(default=6, ge=1, le=52)
     backtest_warmup_origins: int = Field(default=4, ge=1, le=26)
     backtest_min_history_weeks: int = Field(default=13, ge=2, le=156)
     backtest_min_nonzero_weeks: int = Field(default=3, ge=1, le=156)
@@ -197,6 +205,22 @@ class Settings(BaseSettings):
 
     # Demo tenants replay bundled history one week per weekly cycle; None = enabled outside production.
     demo_enabled: bool | None = None
+
+    # Retention (docs/privacy/PRIVACY_REVIEW.md §5), applied by worker maintenance (services/retention.py).
+    retention_interval_seconds: float = Field(default=3600.0, ge=60)
+    # Rows per statement and statements per rule per run: short transactions, never a long lock.
+    retention_batch_size: int = Field(default=1_000, ge=1, le=50_000)
+    retention_max_batches: int = Field(default=20, ge=1, le=10_000)
+    retention_email_payload_days: int = Field(default=30, ge=1)
+    retention_job_days: int = Field(default=90, ge=1)
+    retention_export_days: int = Field(default=7, ge=1)
+    retention_token_days: int = Field(default=7, ge=0)
+    retention_session_days: int = Field(default=30, ge=0)
+    retention_rate_limit_hours: float = Field(default=24.0, gt=0)
+    retention_raw_upload_days: int = Field(default=180, ge=1)
+    retention_billing_event_days: int = Field(default=90, ge=1)
+    # The database function that applies it refuses cutoffs younger than 30 days (migration 0003_retention).
+    retention_audit_ip_days: int = Field(default=365, ge=30)
 
     _ephemeral_key: bytes | None = PrivateAttr(default=None)
 
@@ -254,6 +278,21 @@ class Settings(BaseSettings):
         if isinstance(context, dict) and context.get("reveal_secrets") is True:
             return value.get_secret_value()
         return str(value)
+
+    @model_validator(mode="after")
+    def _rate_limit_buckets_outlive_their_refill(self) -> Self:
+        """Pruning a bucket before it has refilled would hand the next caller a full bucket early."""
+        rules = [
+            value
+            for name in type(self).model_fields
+            if isinstance(value := getattr(self, name), RateLimitRule)
+        ]
+        slowest = max((rule.capacity / rule.refill_per_second for rule in rules), default=0.0)
+        if self.retention_rate_limit_hours * 3600 < slowest:
+            raise ValueError(
+                f"RETENTION_RATE_LIMIT_HOURS must cover the slowest bucket refill ({slowest:g} s)"
+            )
+        return self
 
     @model_validator(mode="after")
     def _refuse_unsafe_production(self) -> Self:

@@ -1,12 +1,14 @@
 # Stockwright single-host deployment (ARCHITECTURE §10). Usage from the repository root:
 #
-#   python deploy/generate_env.py          # writes deploy/.env and deploy/.env.postgres with fresh secrets
+#   python deploy/generate_env.py          # writes deploy/.env, .env.postgres and .env.migrate with fresh secrets
 #   docker compose -f deploy/docker-compose.yml up -d --build --wait
 #
 # Services: postgres, migrate (one-shot, owner role), api, worker, web (SPA + reverse proxy, the only published
 # port, bound to 127.0.0.1). Profiles: `demo` (seed-demo job) and `ops` (backup / restore jobs).
-# Secrets never appear in this file: runtime settings come from deploy/.env and the privileged database
-# credentials from deploy/.env.postgres, which only postgres, migrate and the backup/restore jobs receive.
+# Secrets never appear in this file. Each container receives only the env file it needs (least privilege):
+#   deploy/.env           runtime settings (api, worker, seed-demo); also read by compose for ${...} interpolation
+#   deploy/.env.postgres  superuser and role passwords (postgres, backup, restore)
+#   deploy/.env.migrate   the owner-role URL and nothing else (migrate)
 
 name: stockwright
 
@@ -78,8 +80,9 @@ services:
   migrate:
     <<: *app
     command: ["migrate"]
-    # Needs the owner-role URL (STOCKWRIGHT_MIGRATION_DATABASE_URL) from the privileged env file.
-    env_file: [.env, .env.postgres]
+    # Only the owner-role URL (STOCKWRIGHT_MIGRATION_DATABASE_URL): not the runtime settings and secrets of
+    # deploy/.env, not the superuser or api-role passwords of deploy/.env.postgres.
+    env_file: [.env.migrate]
     restart: "no"
     depends_on:
       postgres:

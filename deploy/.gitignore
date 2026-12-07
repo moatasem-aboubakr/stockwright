@@ -1,6 +1,8 @@
 # Operator files with secrets (created by deploy/generate_env.py) and local backups. The examples stay tracked.
 .env
 .env.postgres
+.env.migrate
 backups/
 !.env.example
 !.env.postgres.example
+!.env.migrate.example

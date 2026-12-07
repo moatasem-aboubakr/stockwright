@@ -77,15 +77,34 @@ def test_secrets_come_only_from_env_files(services: dict[str, dict[str, Any]]) -
             )
 
 
-def test_privileged_credentials_reach_only_privileged_containers(services: dict[str, dict[str, Any]]) -> None:
-    for name, svc in services.items():
-        files = svc.get("env_file", [])
-        if name in PRIVILEGED_JOBS:
-            assert ".env.postgres" in files, name
-        else:
-            assert ".env.postgres" not in files, f"{name} must not receive the privileged credentials"
-    for name in ("api", "worker", "seed-demo"):
-        assert services[name]["env_file"] == [".env"]
+# Least privilege: the env files each container receives (ARCHITECTURE §10, RUNBOOK "Configuration").
+EXPECTED_ENV_FILES = {
+    "postgres": [".env.postgres"],
+    "backup": [".env.postgres"],
+    "restore": [".env.postgres"],
+    # The owner-role URL only: not the runtime secrets (.env), not the superuser/api passwords.
+    "migrate": [".env.migrate"],
+    "api": [".env"],
+    "worker": [".env"],
+    "seed-demo": [".env"],
+}
+
+
+def test_each_container_receives_only_the_env_files_it_needs(services: dict[str, dict[str, Any]]) -> None:
+    received = {name: svc.get("env_file", []) for name, svc in services.items()}
+    assert received == {**EXPECTED_ENV_FILES, "web": []}
+    for name in PRIVILEGED_JOBS:
+        assert ".env" not in received[name], f"{name} must not receive the runtime secrets"
+
+
+def test_env_files_named_in_compose_have_examples(services: dict[str, dict[str, Any]]) -> None:
+    for svc in services.values():
+        for name in svc.get("env_file", []):
+            assert (DEPLOY_DIR / f"{name}.example").is_file(), f"deploy/{name}.example is missing"
+    ignored = (DEPLOY_DIR / ".gitignore").read_text().splitlines()
+    for name in (".env", ".env.postgres", ".env.migrate"):
+        assert name in ignored, f"deploy/.gitignore must exclude {name}"
+        assert f"!{name}.example" in ignored, f"deploy/{name}.example must stay tracked"
 
 
 def test_start_order(services: dict[str, dict[str, Any]]) -> None:

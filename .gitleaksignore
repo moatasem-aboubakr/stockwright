@@ -2,3 +2,12 @@
 # comment for new code; list a fingerprint here only for findings already in history.
 # A deliberately weak password literal in a registration-validation test.
 5339b8d5920979eda54a7e7d4aab39daf6800d7e:tests/platform/test_auth_flows.py:generic-api-key:361
+# Synthetic token literals in a web e-mail-link test and a planted fake key in the Kaggle secret-scan test, and a
+# code expression (`families=body.families`) matched by the generic-api-key rule; reviewed in the stage-3
+# security test (docs/security/SECURITY_TESTING.md, STATIC-05).
+c42db533a2e3ff010b57eee6ed0f7d99a103d72a:web/src/features/auth/flows.test.tsx:generic-api-key:60
+c42db533a2e3ff010b57eee6ed0f7d99a103d72a:web/src/features/auth/flows.test.tsx:generic-api-key:71
+8e77173fcca81c5f1ae2c948caacfbcb3b920cd3:tests/experiments/test_kaggle_build.py:generic-api-key:137
+cee483f0248586c0334277a2679ee4c91dab02c2:src/stockwright/app/api/backtests.py:generic-api-key:105
+# A synthetic planted Kaggle credential in a test that checks the build refuses to package credentials.
+8e77173fcca81c5f1ae2c948caacfbcb3b920cd3:tests/experiments/test_kaggle_build.py:generic-api-key:137
