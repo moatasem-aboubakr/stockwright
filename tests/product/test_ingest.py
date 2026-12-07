@@ -412,3 +412,42 @@ def test_product_edits_and_supply_settings_validation(
     assert changes[0]["changes"]["service_level"] == {"from": 0.95, "to": 0.98}
     forbidden = analyst.browser.client.put(supply_path, json=body, headers=analyst.browser._headers(None))
     assert error_code(forbidden) == "forbidden"
+
+
+def test_product_price_below_cost_is_quarantined_and_never_blocks_other_edits(
+    platform: Platform,
+    make_account: Callable[..., Account],
+    make_org: Callable[..., uuid.UUID],
+    owner_conn: psycopg.Connection,
+) -> None:
+    """Regression: an upload could store a unit price below the unit cost (directly, or through a blank cell
+    keeping an older value), after which every PATCH of the product, even ``{"active": false}``, failed with
+    ``price_below_cost``."""
+    owner = make_account("owner")
+    org_id = make_org(owner)
+    b = owner.browser
+    header = "sku,description,unit_cost,unit_price\n"
+    first = upload_and_ingest(
+        platform, b, org_id, "products", f"{header}MUG1,Mug,5.00,3.00\nM2,Jug,2,5\n".encode()
+    )
+    assert (first["rows_accepted"], first["rows_quarantined"]) == (1, 1)
+    assert first["report"]["quarantine_reasons"] == {"bad_number": 1}
+    assert b.get(f"/api/v1/orgs/{org_id}/catalog/MUG1").status_code == 404
+    # A blank price keeps the stored 5.0, so a cost of 6 would put the price below the cost.
+    merged = upload_and_ingest(platform, b, org_id, "products", f"{header}M2,,6,\n".encode())
+    assert merged["report"]["quarantine_reasons"] == {"bad_number": 1}
+    raised = upload_and_ingest(platform, b, org_id, "products", f"{header}M2,,,4\n".encode())
+    assert raised["rows_accepted"] == 1
+    catalog = b.get(f"/api/v1/orgs/{org_id}/catalog/M2").json()
+    assert (catalog["unit_cost"], catalog["unit_price"]) == (2.0, 4.0)
+
+    # A product stored before the rule existed can still be edited without touching its prices.
+    stale = as_tenant(owner_conn, org_id).execute(
+        "UPDATE products SET unit_cost = 5.0, unit_price = 3.0 WHERE org_id = %s AND sku = 'M2'", (org_id,)
+    )
+    assert stale.rowcount == 1
+    path = f"/api/v1/orgs/{org_id}/products/M2"
+    deactivated = b.patch(path, {"active": False, "moq": 6})
+    assert deactivated.status_code == 200, deactivated.text
+    assert error_code(b.patch(path, {"unit_cost": 4.0})) == "price_below_cost"
+    assert b.patch(path, {"unit_price": 5.0}).status_code == 200

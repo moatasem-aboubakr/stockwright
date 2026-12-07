@@ -6,6 +6,34 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
+
+
+class ErrorBody(BaseModel):
+    """The inside of the error envelope (OpenAPI schema; ARCHITECTURE §5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(description="Stable snake_case machine-readable code, e.g. validation_error.")
+    message: str = Field(description="Human-readable message; safe to show to the user.")
+    # Omitted rather than null when there is nothing to add.
+    details: dict[str, Any] | SkipJsonSchema[None] = Field(
+        default=None,
+        description=(
+            "Optional structured context; for validation_error, "
+            '{"errors": [{"loc": [...], "msg": "...", "type": "..."}]}.'
+        ),
+    )
+
+
+class ErrorEnvelope(BaseModel):
+    """The body of every API error response (4xx and 5xx)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    error: ErrorBody
+
 
 class AppError(Exception):
     """An expected failure with a stable machine-readable ``code`` and an HTTP status."""

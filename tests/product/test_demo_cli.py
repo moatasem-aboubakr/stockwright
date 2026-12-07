@@ -196,3 +196,74 @@ def _seed_existing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtur
     monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
     code = cli.main(["seed-demo", "--email", email, "--password-stdin", "--skip-pipeline"])
     return code, capsys.readouterr().err
+
+
+def _replay_uploads(owner_conn: psycopg.Connection[Any], org_id: uuid.UUID, prefix: str) -> list[str]:
+    as_tenant(owner_conn, org_id)
+    rows = owner_conn.execute(
+        "SELECT filename FROM uploads WHERE filename LIKE %s ORDER BY filename", (f"{prefix}%",)
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+@pytest.mark.parametrize("failing_step", ["score_forecasts", "rolled_inventory"])
+def test_a_retried_cycle_job_finishes_its_replay_week_instead_of_advancing_again(
+    request: pytest.FixtureRequest,
+    settings: Settings,
+    owner_conn: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    failing_step: str,
+) -> None:
+    from stockwright.app.services import monitoring  # noqa: PLC0415
+    from stockwright.app.services.jobs import enqueue  # noqa: PLC0415
+
+    # The product test settings cap uploads below the bundled sample's size; use the default limits here.
+    limits = ("max_upload_bytes", "upload_max_decompressed_bytes", "upload_max_rows")
+    settings = settings.model_copy(update={name: Settings.model_fields[name].default for name in limits})
+    platform = Platform.build(settings)
+    request.addfinalizer(platform.database.dispose)
+    summary = demo.seed_demo(
+        platform,
+        demo.SeedOptions(
+            email=unique_email("retry"),
+            password=PASSWORD,
+            display_name="Retry",
+            org_name="Retry demo",
+            replay_weeks=4,
+            run_pipeline=False,
+        ),
+    )
+    org_id = uuid.UUID(summary["org_id"])
+    assert summary["orders"]["status"] == "accepted", summary["orders"]
+    with platform.database.transaction() as db:
+        job_id = enqueue(db, "weekly_cycle", org_id=org_id, payload={}).id
+
+    # A transient failure after the order lines of the new week were committed (a retryable error).
+    target, name = (
+        (monitoring, "score_forecasts") if failing_step == "score_forecasts" else (demo, "_rolled_inventory")
+    )
+    real = getattr(target, name)
+    calls = {"n": 0}
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("transient failure")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, flaky)
+    with pytest.raises(RuntimeError):
+        cycles.run_cycle(platform.database, settings, org_id, job_id=job_id, now=utcnow())
+    retry = cycles.run_cycle(platform.database, settings, org_id, job_id=job_id, now=utcnow())
+
+    replays = _replay_uploads(owner_conn, org_id, "demo-replay-")
+    assert len(replays) == 1, replays
+    assert replays == [f"demo-replay-{retry['demo']['week']}.csv"]
+    assert _replay_uploads(owner_conn, org_id, "demo-inventory-2") == [
+        f"demo-inventory-{retry['demo']['week']}.csv"
+    ]
+    as_tenant(owner_conn, org_id)
+    as_of = owner_conn.execute("SELECT DISTINCT as_of FROM inventory_snapshots ORDER BY as_of").fetchall()
+    week = pd.Timestamp(retry["demo"]["week"])
+    assert [row[0] for row in as_of][-1] == (week + pd.Timedelta(days=6)).date()
+    assert len(as_of) == 2

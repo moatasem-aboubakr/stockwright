@@ -45,6 +45,7 @@ from stockwright.app.models import (
     ModelVersion,
     MonitorPoint,
 )
+from stockwright.app.services.backtests import current_champion
 from stockwright.app.services.panel import json_safe, load_demand
 from stockwright.ml import stats
 from stockwright.ml.constants import LEVELS, SQL_LEVELS, level_cols, quantile_matrix
@@ -272,7 +273,8 @@ def overview(
     if model_version_id is not None:
         query = query.where(ModelVersion.id == model_version_id)
     versions = list(db.scalars(query.order_by(ModelVersion.created_at)))
-    champion = next((v for v in versions if v.stage == ModelStage.CHAMPION.value), None)
+    # The filter narrows the series only: the champion and its breach check describe the organisation.
+    champion = current_champion(db, org_id)
     series: list[dict[str, Any]] = []
     breaches: list[dict[str, Any]] = []
     for version in versions:

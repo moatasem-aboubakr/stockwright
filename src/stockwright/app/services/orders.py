@@ -9,7 +9,9 @@ protection-demand quantiles behind S, expected fill and costs for the cycle, the
 the merchant's N-weeks rule would have ordered.
 
 Approval: admins and owners approve or reject drafts; the approver must not be the creator unless no other
-admin or owner could decide. Only approved proposals are exported, as CSV with formula-injection
+admin or owner could decide. A forecast whose model has since been rolled back (``rejected``) can neither
+back a new proposal nor have a draft built from it approved (409 ``stale_forecast``): re-forecast with the
+restored champion first. Only approved proposals are exported, as CSV with formula-injection
 escaping; every export is audit-logged.
 """
 
@@ -33,6 +35,8 @@ from stockwright.app.models import (
     ForecastRun,
     InventorySnapshot,
     Membership,
+    ModelStage,
+    ModelVersion,
     OrderProposal,
     ProposalStatus,
     ProposedOrderLine,
@@ -70,7 +74,10 @@ EXPORT_COLUMNS: Final[tuple[str, ...]] = (
     "order_week",
     "moq",
     "case_pack",
+    "cost_source",
 )
+# Decimal places kept for a merchant-entered unit cost: strips binary float noise, keeps sub-cent prices.
+EXPORT_UNIT_COST_DECIMALS: Final[int] = 6
 
 
 def _latest_snapshots(db: Session, org_id: uuid.UUID) -> dict[str, InventorySnapshot]:
@@ -98,6 +105,16 @@ def _concat_demand(parts: list[ProtectionDemand], review_period: int) -> Protect
     )
 
 
+def _refuse_rolled_back(model: ModelVersion) -> None:
+    """Orders must not rest on a forecast from a model that was rolled back (``rejected``) since it ran."""
+    if model.stage == ModelStage.REJECTED.value:
+        raise ConflictError(
+            "stale_forecast",
+            "This forecast comes from a model that was rolled back; run a new forecast with the champion.",
+            details={"model_version_id": str(model.id)},
+        )
+
+
 def build_proposal(
     db: Session,
     settings: Settings,
@@ -111,20 +128,24 @@ def build_proposal(
     """Compute and store a draft proposal in the caller's transaction."""
     bind_tenant(db, org_id)
     if run_id is not None:
-        run, _ = get_run(db, org_id, run_id)
+        run, model = get_run(db, org_id, run_id)
     else:
         found = latest_run(db, org_id)
         if found is None:
             raise ConflictError("no_forecast", "Run a forecast before creating an order proposal.")
-        run = found[0]
+        run, model = found
+    _refuse_rolled_back(model)
     supply = supply_settings(db, org_id)
     products = load_products(db, org_id)
     snapshots = _latest_snapshots(db, org_id)
     skus, cube = quantile_cube(db, org_id, run.id)
     demand = load_demand(db, org_id)
     origin = pd.Timestamp(run.origin)
-    skipped: dict[str, str] = {sku: "no_inventory_snapshot" for sku in skus if sku not in snapshots}
-    with_stock = [sku for sku in skus if sku in snapshots]
+    # The run's SKUs were fixed when it was forecast; a product deactivated since then must not be ordered.
+    inactive = {sku for sku in skus if sku in products and not products[sku].active}
+    skipped: dict[str, str] = dict.fromkeys(inactive, "inactive")
+    skipped |= {sku: "no_inventory_snapshot" for sku in skus if sku not in inactive and sku not in snapshots}
+    with_stock = [sku for sku in skus if sku not in inactive and sku in snapshots]
     inputs = supply_inputs(with_stock, products, recent_prices(demand, origin), supply)
     skipped.update(inputs.skipped)
     index = {sku: i for i, sku in enumerate(skus)}
@@ -384,6 +405,8 @@ def decide(
             "Only draft proposals can be approved or rejected.",
             details={"status": proposal.status},
         )
+    if approve:
+        _refuse_rolled_back(get_run(db, access.org_id, proposal.forecast_run_id)[1])
     if (
         proposal.created_by is not None
         and proposal.created_by == access.user_id
@@ -428,7 +451,15 @@ def export_csv(db: Session, access: OrgAccess, proposal_id: uuid.UUID) -> tuple[
             continue
         product = products.get(line.sku)
         details = line.details or {}
+        # A purchase order must not state a price nobody set: simulated costs leave both money cells blank
+        # and the cost_source column says why (PRD: simulated money figures are labelled as simulated).
+        cost_source = details.get("cost_source")
+        simulated = cost_source != "product"
         unit_cost = details.get("unit_cost")
+        unit_cell = (
+            None if simulated or unit_cost is None else round(float(unit_cost), EXPORT_UNIT_COST_DECIMALS)
+        )
+        line_cell = None if simulated or line.expected_cost is None else round(float(line.expected_cost), 2)
         # The MOQ and case pack the quantity was rounded to, not the product values of today.
         rounding = details.get("rounding") or {}
         moq = rounding.get("moq", product.moq if product else None)
@@ -438,12 +469,13 @@ def export_csv(db: Session, access: OrgAccess, proposal_id: uuid.UUID) -> tuple[
                 csv_cell(line.sku),
                 csv_cell(product.description if product else None),
                 csv_cell(int(line.quantity)),
-                csv_cell(unit_cost),
-                csv_cell(round(float(line.expected_cost), 2) if line.expected_cost is not None else None),
+                csv_cell(unit_cell),
+                csv_cell(line_cell),
                 csv_cell(currency),
                 csv_cell(line.order_week),
                 csv_cell(moq),
                 csv_cell(case_pack),
+                csv_cell(cost_source),
             ]
         )
         exported += 1

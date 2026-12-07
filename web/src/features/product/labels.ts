@@ -70,8 +70,9 @@ export const REASONS: Record<QuarantineReason, { label: string; description: str
     description: "The date is not an ISO 8601 date such as 2026-11-30 or 2026-11-30T14:05:00Z.",
   },
   bad_number: {
-    label: "Unreadable number",
-    description: "A number could not be read, or a quantity is zero or negative where it can't be.",
+    label: "Invalid number",
+    description:
+      "A number could not be read or is out of range, such as a zero quantity or a unit price below the unit cost.",
   },
   non_positive_price: {
     label: "Price not above zero",

@@ -8,6 +8,7 @@ unique constraint. Each test fails if the two requests can both pass a check-the
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -19,7 +20,7 @@ import httpx
 import psycopg
 import pytest
 from platform_support import Account
-from product_support import load_panel, order_lines, promote, run_backtest, to_csv, trend_panel
+from product_support import load_panel, order_lines, promote, run_backtest, to_csv, trend_panel, upload
 from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
@@ -347,6 +348,64 @@ def test_simultaneous_identical_uploads_store_one_upload_and_one_ingest_job(
         _count(admin_conn, "SELECT count(*) FROM jobs WHERE org_id = %s AND kind = 'ingest_upload'", org_id)
         == 1
     )
+
+
+def test_simultaneous_product_ingests_cannot_exceed_the_plan_sku_limit(
+    platform: Platform,
+    make_account: Callable[..., Account],
+    make_org: Callable[..., uuid.UUID],
+    admin_conn: psycopg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = make_account("owner")
+    org_id = make_org(owner)  # free plan: 500 SKUs
+    upload_ids = []
+    for tag in ("A", "B"):
+        data = ("sku\n" + "".join(f"{tag}{k:04d}\n" for k in range(300))).encode()
+        response = upload(owner.browser, org_id, "products", data, f"{tag}.csv")
+        assert response.status_code == 201, response.text
+        upload_ids.append(uuid.UUID(response.json()["id"]))
+
+    # Hold each ingest just after its plan-limit check until the other one reaches it too. Without a shared
+    # lock both pass the check on the old count before either writes; with it the second waits for the first
+    # to commit, the barrier times out, and the second then sees 300 SKUs and is rejected.
+    barrier = threading.Barrier(2, timeout=BLOCK_SECONDS * 3)
+    real_check = uploads.ensure_within_limit
+
+    def gated_check(*args: Any, **kwargs: Any) -> None:
+        real_check(*args, **kwargs)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+
+    monkeypatch.setattr(uploads, "ensure_within_limit", gated_check)
+    results: dict[uuid.UUID, Any] = {}
+
+    def ingest(upload_id: uuid.UUID) -> None:
+        try:
+            results[upload_id] = uploads.ingest_upload(
+                platform.database, platform.settings, org_id, upload_id, now=utcnow()
+            )
+        except Exception as exc:
+            results[upload_id] = exc
+
+    threads = [threading.Thread(target=ingest, args=(upload_id,)) for upload_id in upload_ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert not any(thread.is_alive() for thread in threads)
+
+    assert _count(admin_conn, "SELECT count(*) FROM products WHERE org_id = %s", org_id) == 300
+    statuses = sorted(
+        str(row[0])
+        for row in admin_conn.execute("SELECT status FROM uploads WHERE org_id = %s", (org_id,)).fetchall()
+    )
+    assert statuses == ["accepted", "rejected"], results
+    rejected = admin_conn.execute(
+        "SELECT report FROM uploads WHERE org_id = %s AND status = 'rejected'", (org_id,)
+    ).fetchone()
+    assert rejected is not None
+    assert rejected[0]["errors"][0]["code"] == "plan_limit_exceeded"
 
 
 def test_simultaneous_duplicate_webhook_deliveries_are_applied_once(

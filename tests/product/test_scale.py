@@ -125,25 +125,38 @@ def test_sql_weekly_rebuild_matches_the_line_level_panel(
     assert float(b_week["y"].iloc[0]) >= 2.0
 
 
-def test_rebuild_refuses_non_positive_line_quantities(
+@pytest.mark.parametrize("quantity", [0, -3, 1_000_000_001])
+def test_database_refuses_order_lines_outside_the_quantity_bounds(
     platform: Platform,
     make_account: Callable[..., Account],
     make_org: Callable[..., uuid.UUID],
     owner_conn: psycopg.Connection,
+    quantity: int,
 ) -> None:
     owner = make_account("owner")
     org_id = make_org(owner)
     loaded = upload_and_ingest(
         platform, owner.browser, org_id, "orders", to_csv(_messy_lines()), filename="m.csv"
     )
-    # A zero line next to a positive one in the same week: the weekly sum alone would hide it.
-    as_tenant(owner_conn, org_id).execute(
-        "INSERT INTO order_lines (org_id, upload_id, order_id, sku, ordered_at, quantity, unit_price) "
-        "VALUES (%s, %s, 'zero-1', 'A-1', '2025-01-08T10:00:00+00:00', 0, 2.0)",
-        (org_id, loaded["id"]),
-    )
+    # A zero line next to a positive one in the same week would be hidden by the weekly sum, and a huge one
+    # overflowed it (SEC-12); the check constraint keeps both out of order_lines in the first place.
+    with pytest.raises(psycopg.errors.CheckViolation, match="ck_order_lines_quantity_in_range"):
+        as_tenant(owner_conn, org_id).execute(
+            "INSERT INTO order_lines (org_id, upload_id, order_id, sku, ordered_at, quantity, unit_price) "
+            "VALUES (%s, %s, 'bad-1', 'A-1', '2025-01-08T10:00:00+00:00', %s, 2.0)",
+            (org_id, loaded["id"], quantity),
+        )
+    owner_conn.rollback()
+
+
+def test_weekly_panel_refuses_a_week_whose_smallest_line_is_not_positive() -> None:
+    # Defence in depth behind the constraint: one SKU-week summing to 5 that contains a zero line.
+    week = datetime.fromisoformat("2025-01-06T00:00:00")
+    hidden_zero = [("A-1", week, 5.0, 2.0, 0.0, 2)]
     with pytest.raises(ValueError, match="positive, finite quantities"):
-        uploads.rebuild_demand(platform.database, org_id, now=REBUILD_NOW)
+        uploads._weekly_demand(hidden_zero, REBUILD_NOW)
+    panel = uploads._weekly_demand([("A-1", week, 5.0, 2.0, 1.0, 2)], REBUILD_NOW)
+    assert float(panel.loc[panel["week"] == pd.Timestamp(week), "y"].iloc[0]) == 5.0
 
 
 def test_restricted_ingest_reference_matches_the_full_reference(

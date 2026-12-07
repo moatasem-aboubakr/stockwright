@@ -90,6 +90,11 @@ class Limits:
             raise ValueError("limits must be positive")
 
 
+# Largest order-line quantity or unit price accepted. Larger values are no real retail line (they are
+# unit or parsing errors) and break downstream arithmetic: two lines near the float limit overflow the
+# weekly demand sum. ``order_lines`` enforces the same bound in the database.
+MAX_LINE_VALUE: Final = 1_000_000_000
+
 _ONE_DAY: Final = pd.Timedelta(days=1)
 _FOUR_WEEKS: Final = pd.Timedelta(days=28)
 
@@ -165,6 +170,7 @@ INVENTORY_OPTIONAL: Final[tuple[str, ...]] = ("on_order",)
 ORDER_LINE_COLUMNS: Final[tuple[str, ...]] = ORDER_REQUIRED + ORDER_OPTIONAL
 MAX_LEAD_TIME_WEEKS: Final[float] = 52.0
 MAX_LEAD_TIME_CV: Final[float] = 3.0
+MAX_ORDER_MULTIPLE: Final[int] = 1_000_000  # moq / case_pack upper bound, as PATCH /products enforces
 
 
 @dataclass(frozen=True)
@@ -426,8 +432,9 @@ def validate_order_lines(
     optional customer_id).
 
     Row checks, in order: ``missing_value``, ``bad_date``, ``bad_number`` (unparseable, non-finite or zero
-    quantity/price), ``non_positive_price``, ``non_product_code``, ``future_date`` (after ``as_of`` plus the
-    tolerance; ``as_of`` defaults to now, UTC), ``cancellation`` (negative quantity), ``duplicate_line``,
+    quantity/price, or a quantity/price magnitude above ``MAX_LINE_VALUE``), ``non_positive_price``,
+    ``non_product_code``, ``future_date`` (after ``as_of`` plus the tolerance; ``as_of`` defaults to now,
+    UTC), ``cancellation`` (negative quantity), ``duplicate_line``,
     ``date_shift_suspected``, ``unit_scale_jump``. Cancellations are then matched one-to-one to earlier
     sales in the file (PREREGISTRATION §2.1 rule 4; a repeated cancellation line and one whose order id was
     already ingested match nothing) and the matched sales are quarantined as
@@ -460,7 +467,8 @@ def validate_order_lines(
         ReasonCode.MISSING_VALUE,
     )
     reasons.assign(ordered_at.isna().to_numpy(), ReasonCode.BAD_DATE)
-    reasons.assign(np.isnan(quantity) | np.isnan(price) | (quantity == 0), ReasonCode.BAD_NUMBER)
+    too_large = (np.abs(quantity) > MAX_LINE_VALUE) | (np.abs(price) > MAX_LINE_VALUE)
+    reasons.assign(np.isnan(quantity) | np.isnan(price) | (quantity == 0) | too_large, ReasonCode.BAD_NUMBER)
     reasons.assign(price <= 0, ReasonCode.NON_POSITIVE_PRICE)
     is_non_product = sku.fillna("").map(lambda code: non_product_codes.fullmatch(code) is not None)
     reasons.assign(is_non_product.to_numpy(dtype=bool), ReasonCode.NON_PRODUCT_CODE)
@@ -682,14 +690,19 @@ def validate_products(
     *,
     limits: Limits = Limits(),
     non_product_codes: re.Pattern[str] = NON_PRODUCT_CODE,
+    stored_prices: pd.DataFrame | None = None,
 ) -> ValidationResult:
     """Validate a product master upload (template: sku[, description, unit_cost, unit_price, moq, case_pack,
     lead_time_mean_weeks, lead_time_cv]).
 
     Optional cells may be blank. Row checks, in order: ``missing_value`` (sku), ``bad_number`` (unparseable
-    numbers, non-integer or non-positive moq/case_pack, lead time outside (0, 52] weeks, CV outside [0, 3]),
-    ``non_positive_price`` (unit cost or price <= 0), ``non_product_code``, ``duplicate_line`` (repeated sku;
-    the first occurrence is kept).
+    numbers, moq/case_pack not an integer in [1, MAX_ORDER_MULTIPLE], lead time outside (0, 52] weeks, CV
+    outside [0, 3]),
+    ``non_positive_price`` (unit cost or price <= 0), ``bad_number`` (unit price below unit cost, the rule
+    ``PATCH /products`` enforces), ``non_product_code``, ``duplicate_line`` (repeated sku; the first
+    occurrence is kept). ``stored_prices`` (indexed by sku, float columns ``unit_cost`` and ``unit_price``)
+    holds the values already stored for known SKUs: a blank cell keeps the stored value, so the price rule
+    is checked on the merged pair.
     """
     columns = PRODUCT_REQUIRED + PRODUCT_OPTIONAL
     errors = _file_issues(df_raw, PRODUCT_REQUIRED, PRODUCT_OPTIONAL, limits)
@@ -710,7 +723,7 @@ def validate_products(
         bad_integer = np.zeros(len(df), dtype=bool)
         for column in ("moq", "case_pack"):
             v = values[column]
-            bad_integer |= ~np.isnan(v) & ((v < 1) | (v != np.round(v)))
+            bad_integer |= ~np.isnan(v) & ((v < 1) | (v > MAX_ORDER_MULTIPLE) | (v != np.round(v)))
         lead = values["lead_time_mean_weeks"]
         cv = values["lead_time_cv"]
         out_of_range = (~np.isnan(lead) & ((lead <= 0) | (lead > MAX_LEAD_TIME_WEEKS))) | (
@@ -720,6 +733,12 @@ def validate_products(
         reasons.assign(
             (values["unit_cost"] <= 0) | (values["unit_price"] <= 0), ReasonCode.NON_POSITIVE_PRICE
         )
+        cost, price = values["unit_cost"].copy(), values["unit_price"].copy()
+        if stored_prices is not None:
+            stored = stored_prices.reindex(sku.fillna("").to_numpy())
+            cost = np.where(np.isnan(cost), stored["unit_cost"].to_numpy(dtype=np.float64), cost)
+            price = np.where(np.isnan(price), stored["unit_price"].to_numpy(dtype=np.float64), price)
+        reasons.assign(price < cost, ReasonCode.BAD_NUMBER)
     is_non_product = sku.fillna("").map(lambda code: non_product_codes.fullmatch(code) is not None)
     reasons.assign(is_non_product.to_numpy(dtype=bool), ReasonCode.NON_PRODUCT_CODE)
     candidate = reasons.clean

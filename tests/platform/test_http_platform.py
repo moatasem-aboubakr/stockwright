@@ -125,6 +125,36 @@ def test_openapi_lists_platform_routes_in_development(browser: Browser) -> None:
     assert "/api/v1/metrics" not in paths
 
 
+def test_openapi_documents_the_error_envelope_on_every_operation(browser: Browser) -> None:
+    document = browser.get("/api/v1/openapi.json").json()
+    schemas = document["components"]["schemas"]
+    # FastAPI's default {"detail": [...]} shape is never sent (install_error_handlers rewrites it).
+    assert "HTTPValidationError" not in schemas
+    envelope = {"$ref": "#/components/schemas/ErrorEnvelope"}
+    operations = [
+        (f"{method.upper()} {path}", operation)
+        for path, by_method in document["paths"].items()
+        for method, operation in by_method.items()
+    ]
+    assert operations
+    for name, operation in operations:
+        responses = operation["responses"]
+        assert {"4XX", "5XX"} <= responses.keys(), name
+        for status, response in responses.items():
+            if status.startswith(("4", "5")):
+                assert response["content"]["application/json"]["schema"] == envelope, (name, status)
+
+    # A real validation error conforms to the documented schema.
+    response = browser.post("/api/v1/auth/login", {"email": "not-an-address"})
+    assert response.status_code == 422
+    body = response.json()
+    assert set(body) == set(schemas["ErrorEnvelope"]["required"]) == {"error"}
+    error_schema = schemas["ErrorBody"]
+    assert set(error_schema["required"]) <= set(body["error"]) <= set(error_schema["properties"])
+    assert body["error"]["code"] == "validation_error"
+    assert isinstance(body["error"]["details"]["errors"], list)
+
+
 def test_request_ids_are_generated_or_propagated(browser: Browser) -> None:
     generated = browser.get("/api/v1/healthz").headers["x-request-id"]
     assert len(generated) == 32

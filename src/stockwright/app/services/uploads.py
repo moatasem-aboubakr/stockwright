@@ -48,6 +48,7 @@ from stockwright.app.models import (
     DemandWeekly,
     InventorySnapshot,
     Job,
+    JobStatus,
     OrderLine,
     Product,
     QuarantineRow,
@@ -373,7 +374,9 @@ def register_upload(
         .with_for_update()
     ).one_or_none()
     if existing is not None:
-        if existing.status == UploadStatus.REJECTED.value:
+        if existing.status == UploadStatus.REJECTED.value or (
+            enqueue_ingest and _ingest_abandoned(db, existing)
+        ):
             _reprocess(
                 db,
                 settings,
@@ -433,6 +436,25 @@ def ingest_jobs_filter(org_id: uuid.UUID, upload_id: uuid.UUID) -> ColumnElement
     return and_(Job.org_id == org_id, or_(Job.idempotency_key == key, Job.idempotency_key.like(f"{key}:%")))
 
 
+def _ingest_abandoned(db: Session, upload: Upload) -> bool:
+    """Whether an unfinished upload has no ingest job left to finish it (its last job failed for good).
+
+    An ingest writes its rows in one transaction, so a failed attempt wrote nothing and the upload can be
+    reset and ingested afresh like a rejected one.
+    """
+    if upload.status not in (UploadStatus.PENDING.value, UploadStatus.PROCESSING.value):
+        return False
+    active = db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            ingest_jobs_filter(upload.org_id, upload.id),
+            Job.status.in_((JobStatus.QUEUED.value, JobStatus.RUNNING.value)),
+        )
+    )
+    return not active
+
+
 def _reprocess(
     db: Session,
     settings: Settings,
@@ -444,7 +466,7 @@ def _reprocess(
     via: str,
     enqueue_ingest: bool,
 ) -> None:
-    """Queue a rejected upload for another ingest when the same bytes arrive again.
+    """Queue a rejected (or abandoned) upload for another ingest when the same bytes arrive again.
 
     A rejection can depend on the organisation's state rather than the file (the SKU plan limit, a stored
     file that went missing), so a re-upload after the merchant fixed that must not keep returning the old
@@ -551,7 +573,7 @@ def ingest_reference(
               FROM order_lines
              WHERE org_id = :org AND quantity > 0 {sku_filter}
              GROUP BY sku
-            """  # noqa: S608 - the interpolated filter is one of two fixed strings
+            """  # noqa: S608 - the interpolated filter is one of two fixed strings  # nosec B608
         ),
         {"org": org_id} | ({} if skus is None else {"skus": sorted(skus)}),
     ).all()
@@ -675,8 +697,25 @@ def _validate(
             reference = ingest_reference(db, org_id, order_ids=order_ids, skus=skus)
         return validate_order_lines(frame, limits=limits, reference=reference, as_of=as_of)
     if kind is UploadKind.PRODUCTS:
-        return validate_products(frame, limits=limits)
+        # A blank cost or price cell keeps the stored value, so the price >= cost rule needs the stored pair.
+        with database.tenant_tx(org_id) as db:
+            stored = _stored_prices(db, org_id, upload_keys(frame, "sku"))
+        return validate_products(frame, limits=limits, stored_prices=stored)
     return validate_inventory(frame, limits=limits, as_of=as_of)
+
+
+def _stored_prices(db: Session, org_id: uuid.UUID, skus: Collection[str]) -> pd.DataFrame:
+    """Stored unit cost and price of the given SKUs, indexed by sku (NaN where not set)."""
+    bind_tenant(db, org_id)
+    rows = db.execute(
+        text(
+            "SELECT sku, unit_cost, unit_price FROM products"
+            " WHERE org_id = :org AND sku = ANY(CAST(:skus AS text[]))"
+        ),
+        {"org": org_id, "skus": sorted(skus)},
+    ).all()
+    frame = pd.DataFrame(rows, columns=["sku", "unit_cost", "unit_price"]).set_index("sku")
+    return frame.astype(np.float64)
 
 
 def _write_result(
@@ -696,6 +735,9 @@ def _write_result(
         upload = db.scalars(select(Upload).where(Upload.id == upload_id).with_for_update()).one()
         if upload.status != UploadStatus.PROCESSING.value:
             return {"upload_id": str(upload_id), "status": upload.status, "already_processed": True}
+        # Every ingest of one organisation (any kind) is serialised on one advisory lock held until commit,
+        # so the order-id check, the SKU count, the plan-limit check and the inserts cannot interleave.
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"ingest:{org_id}"))))
         if kind is UploadKind.ORDERS and _orders_already_stored(db, org_id, accepted):
             return None
         existing = set(db.scalars(select(Product.sku).where(Product.org_id == org_id)))
@@ -742,10 +784,8 @@ def _write_result(
 
 
 def _orders_already_stored(db: Session, org_id: uuid.UUID, accepted: pd.DataFrame) -> bool:
-    """Whether any accepted order id is already stored. Order writes of one organisation are serialised
-    on an advisory lock held until commit, so the check and the insert that follows cannot interleave with
-    another ingest's."""
-    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"ingest_orders:{org_id}"))))
+    """Whether any accepted order id is already stored. The caller holds the organisation's ingest lock,
+    so the check and the insert that follows cannot interleave with another ingest's."""
     order_ids = sorted(set(accepted["order_id"].astype(str)))
     if not order_ids:
         return False

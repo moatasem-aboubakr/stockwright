@@ -12,8 +12,9 @@ One run, in order:
 5. forecast with the (possibly restored) champion;
 6. create a draft order proposal from that forecast.
 
-Each step is idempotent, so a retried cycle does not duplicate work: the forecast run is keyed by the cycle's
-job id and at most one proposal is drafted per forecast run by the cycle.
+Each step is idempotent, so a retried cycle does not duplicate work: the demo replay week is recorded on the
+cycle's job and a retry finishes that week rather than advancing again, the forecast run is keyed by the
+cycle's job id and at most one proposal is drafted per forecast run by the cycle.
 """
 
 from __future__ import annotations
@@ -156,7 +157,7 @@ def run_cycle(
         with database.transaction() as db:
             dataset = demo.demo_dataset(db, org_id)
         if dataset is not None:
-            result["demo"] = demo.advance_week(database, settings, org_id, now=now)
+            result["demo"] = demo.advance_week(database, settings, org_id, now=now, job_id=job_id)
     result["demand"] = uploads.rebuild_demand(database, org_id, now=now)
     with database.tenant_tx(org_id) as db:
         result["scored_points"] = monitoring.score_forecasts(db, org_id)

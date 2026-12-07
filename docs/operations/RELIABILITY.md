@@ -290,7 +290,7 @@ Other parts of a restore, measured with three runs each on an already migrated d
   - Finally it upgrades to head again. The schema snapshot covers columns, constraints, indexes,
     row-level-security flags and owners, policies, functions with their `SECURITY DEFINER` flag and ACL,
     table grants, and extensions.
-  - Every revision (`0001_initial`, `0002_demo_dataset`, `0003_retention`) round-trips to an identical schema.
+  - Every revision (`0001_initial`, `0002_demo_dataset`, `0003_retention`, `0004_order_line_bounds`) round-trips to an identical schema.
   - Evidence: `test_every_revision_downgrades_and_upgrades_to_an_identical_schema`.
 - **Populated database.**
   - The test seeds a database through the API: uploads with one quarantined row, supply settings, an API key, a

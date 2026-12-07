@@ -316,6 +316,38 @@ def test_closure_weeks_are_left_out_of_live_coverage(
         assert monitoring.score_forecasts(db, org_id) == 0
 
 
+def test_monitoring_filter_on_another_version_keeps_the_champion_and_its_breach_check(
+    platform: Platform, make_account: Callable[..., Account], make_org: Callable[..., uuid.UUID]
+) -> None:
+    owner = make_account("owner")
+    org_id = make_org(owner)
+    champion_id = _seed_scored_forecast(platform, org_id, closed_weeks=set())
+    with platform.database.tenant_tx(org_id) as db:
+        assert monitoring.score_forecasts(db, org_id) == 4
+        rejected = ModelVersion(
+            org_id=org_id,
+            family="moving_average",
+            params={},
+            stage=ModelStage.REJECTED.value,
+            data_hash="1" * 64,
+            code_version="test",
+        )
+        db.add(rejected)
+        db.flush()
+        rejected_id = rejected.id
+    # Four scored weeks of two SKUs: enough for the breach check once the minimum is lowered to one.
+    settings = platform.settings.model_copy(update={"monitor_min_observations": 1})
+    with platform.database.tenant_tx(org_id) as db:
+        unfiltered = monitoring.overview(db, settings, org_id, model_version_id=None)
+        filtered = monitoring.overview(db, settings, org_id, model_version_id=rejected_id)
+    assert unfiltered["champion_id"] == str(champion_id)
+    assert unfiltered["current"] is not None
+    # The filter narrows the series, not the organisation's champion or its breach check.
+    assert filtered["champion_id"] == str(champion_id)
+    assert filtered["current"] == unfiltered["current"]
+    assert all(s["model_version_id"] != str(champion_id) for s in filtered["series"])
+
+
 # --- 5. rollback notices go through the send_email job, in the rollback's transaction -----------------------
 
 

@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from stockwright.ml.data.contracts import (
+    MAX_LINE_VALUE,
     IngestReference,
     IssueCode,
     Limits,
@@ -378,6 +379,22 @@ def test_row_reasons_keep_original_row_numbers_and_cells() -> None:
     assert report["quarantine_reasons"]["bad_number"] == 3
 
 
+def test_quantities_and_prices_above_the_magnitude_bound_are_bad_numbers() -> None:
+    # Two accepted 1e308 lines in one SKU-week overflowed the demand rebuild's float sum for good.
+    upload = pd.DataFrame(
+        {
+            "order_id": ["1", "2", "3", "4", "5", "6"],
+            "sku": ["A"] * 6,
+            "ordered_at": [f"2011-05-0{day}" for day in (2, 3, 3, 4, 4, 5)],
+            "quantity": ["1e308", "3", "-1e308", str(MAX_LINE_VALUE), "2", str(MAX_LINE_VALUE + 1)],
+            "unit_price": ["2.5", "1e308", "2.5", "2.5", str(MAX_LINE_VALUE), "2.5"],
+        }
+    )
+    result = validate_order_lines(upload, as_of=AS_OF)
+    assert quarantined_rows(result.quarantined, ReasonCode.BAD_NUMBER) == {1, 2, 3, 6}
+    assert result.accepted["order_id"].tolist() == ["4", "5"]  # the bound itself is accepted
+
+
 @pytest.mark.parametrize(
     ("limits", "code"),
     [
@@ -459,6 +476,21 @@ def test_products_validation() -> None:
     assert str(accepted["moq"].dtype) == "Int64"
     assert pd.isna(accepted.loc["B", "unit_cost"])
     assert pd.isna(accepted.loc["B", "case_pack"])
+
+
+def test_products_moq_and_case_pack_are_bounded_like_the_product_patch() -> None:
+    upload = pd.DataFrame(
+        {
+            "sku": ["A", "B", "C"],
+            "moq": ["1000000", "1000001", "1"],
+            "case_pack": ["1000000", "1", "3000000000"],
+        }
+    )
+    result = validate_products(upload)
+    reasons = dict(zip(result.quarantined["row_number"], result.quarantined["reason_code"], strict=True))
+    assert reasons == {2: "bad_number", 3: "bad_number"}
+    assert result.accepted["sku"].tolist() == ["A"]
+    assert result.accepted["moq"].tolist() == [1_000_000]
 
 
 def test_products_schema_drift_rejects() -> None:

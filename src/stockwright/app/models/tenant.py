@@ -43,6 +43,7 @@ from stockwright.app.models.enums import (
     UploadStatus,
 )
 from stockwright.ml.constants import LEVELS
+from stockwright.ml.data.contracts import MAX_LINE_VALUE
 
 
 def _tenant_fk(column: str, target: str, *, ondelete: str | None = "CASCADE") -> ForeignKeyConstraint:
@@ -103,6 +104,9 @@ class OrderLine(TenantMixin, Base):
     __table_args__ = (
         _tenant_fk("upload_id", "uploads"),
         CheckConstraint("unit_price > 0", name="unit_price_positive"),
+        # The ingest contract's bound (migration 0004): weekly sums of bounded lines cannot overflow.
+        CheckConstraint(f"quantity > 0 AND quantity <= {MAX_LINE_VALUE}", name="quantity_in_range"),
+        CheckConstraint(f"unit_price <= {MAX_LINE_VALUE}", name="unit_price_bounded"),
         Index("ix_order_lines_org_id_sku_ordered_at", "org_id", "sku", "ordered_at"),
         Index("ix_order_lines_org_id_upload_id", "org_id", "upload_id"),
     )

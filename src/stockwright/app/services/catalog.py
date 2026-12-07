@@ -97,18 +97,33 @@ WITH bounds AS (
      WHERE p.org_id = :org
 )
 """
-_CATALOG_SQL: Final[str] = (
-    _CATALOG_CTES
-    + """
-SELECT *, count(*) OVER () AS total_count
-  FROM catalog
+_CATALOG_FILTER: Final[str] = """
  WHERE (CAST(:pattern AS text) IS NULL
         OR sku ILIKE :pattern ESCAPE '\\'
         OR description ILIKE :pattern ESCAPE '\\')
    AND (CAST(:cls AS text) IS NULL OR cls = :cls)
- ORDER BY {order}
+"""
+# Bandit's B608 (SQL built from strings) is a false positive on these statements: they only join the
+# module-level literals above, and the one runtime value, ``{order}``, is a SORTS value whose key
+# list_catalog checks first, so no request text reaches the SQL other than as a bound parameter.
+_CATALOG_SQL: Final[str] = (
+    _CATALOG_CTES
+    + """
+SELECT *, count(*) OVER () AS total_count
+  FROM catalog"""  # nosec B608
+    + _CATALOG_FILTER
+    + """ ORDER BY {order}
  LIMIT :limit OFFSET :offset
 """
+)
+# The window count rides on the page's rows, so a page past the last item has none to read it from; that case
+# counts separately so ``total`` stays the true filtered total (as on the other list endpoints).
+_CATALOG_COUNT_SQL: Final[str] = (
+    _CATALOG_CTES
+    + """
+SELECT count(*)
+  FROM catalog"""  # nosec B608
+    + _CATALOG_FILTER
 )
 # One SKU has its own statement. Sharing the page statement (with an "all SKUs or this one" predicate) let a
 # connection's cached generic plan, settled by page requests, compute every SKU's statistics for a single SKU;
@@ -119,7 +134,7 @@ _CATALOG_ENTRY_SQL: Final[str] = (
 SELECT *, 1 AS total_count
   FROM catalog
  WHERE sku = :sku
-"""
+"""  # nosec B608
 )
 
 
@@ -184,20 +199,23 @@ def list_catalog(
     if sort not in SORTS:
         raise BadRequestError("invalid_sort", f"sort must be one of {sorted(SORTS)}")
     bind_tenant(db, org_id)
+    params = {
+        "org": org_id,
+        "adi_cutoff": ADI_CUTOFF,
+        "cv2_cutoff": CV2_CUTOFF,
+        "pattern": _like_pattern(query),
+        "cls": demand_class,
+    }
     rows = db.execute(
-        text(_CATALOG_SQL.format(order=SORTS[sort])),
-        {
-            "org": org_id,
-            "adi_cutoff": ADI_CUTOFF,
-            "cv2_cutoff": CV2_CUTOFF,
-            "pattern": _like_pattern(query),
-            "cls": demand_class,
-            "limit": limit,
-            "offset": offset,
-        },
+        text(_CATALOG_SQL.format(order=SORTS[sort])), {**params, "limit": limit, "offset": offset}
     ).mappings()
     records = [dict(r) for r in rows]
-    total = int(records[0]["total_count"]) if records else 0
+    if records:
+        total = int(records[0]["total_count"])
+    elif offset > 0:
+        total = int(db.execute(text(_CATALOG_COUNT_SQL), params).scalar_one())
+    else:
+        total = 0
     return CatalogPage(items=[_item(r, settings) for r in records], total=total)
 
 
@@ -254,9 +272,16 @@ def update_product(db: Session, access: OrgAccess, sku: str, changes: dict[str, 
     ).one_or_none()
     if product is None:
         raise not_found("sku")
+    # The rule is checked only when the request sets a cost or a price, so a product stored before the rule
+    # (or from an older upload) can still be deactivated or have its other fields edited.
     unit_cost = changes.get("unit_cost", product.unit_cost)
     unit_price = changes.get("unit_price", product.unit_price)
-    if unit_cost is not None and unit_price is not None and unit_price < unit_cost:
+    if (
+        {"unit_cost", "unit_price"} & changes.keys()
+        and unit_cost is not None
+        and unit_price is not None
+        and unit_price < unit_cost
+    ):
         raise BadRequestError("price_below_cost", "The unit price must be at least the unit cost.")
     diff: dict[str, dict[str, Any]] = {}
     for field, value in changes.items():

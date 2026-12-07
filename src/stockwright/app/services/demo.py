@@ -4,8 +4,10 @@ A demo organisation is marked by ``organizations.demo_dataset``. Seeding loads t
 ``stockwright/app/demo/README.md``) through the normal upload pipeline up to ``replay_weeks`` before its end;
 each weekly cycle then ingests the next week of the sample, again through the pipeline, and rolls a synthetic
 inventory snapshot forward (on-hand minus the week's demand plus approved demo orders that have arrived).
-The clock is the organisation's own data: the next week is the first sample week after its latest order line,
-so a retried cycle never ingests a week twice (identical bytes are also an idempotent re-upload).
+The clock is the organisation's own data: the next week is the first sample week after its latest order line.
+A cycle job records the week it advanced to in its payload (``demo_week``) before ingesting anything, so a
+retry of the same job finishes that week (re-uploading identical bytes is idempotent, and the rolled inventory
+snapshot is written only if it is still missing) instead of moving the clock a second week.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 import math
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from importlib import resources
 from typing import Any, Final
 
@@ -27,6 +29,8 @@ from stockwright.app.context import Platform
 from stockwright.app.db import Database, bind_tenant, utcnow
 from stockwright.app.errors import AppError
 from stockwright.app.models import (
+    InventorySnapshot,
+    Job,
     OrderLine,
     OrderProposal,
     ProposalStatus,
@@ -173,7 +177,14 @@ def _rolled_inventory(db: Session, org_id: uuid.UUID, week_lines: pd.DataFrame, 
     for sku, quantity, order_week, details in approved:
         lead = float(((details or {}).get("lead_time") or {}).get("mean_weeks") or 1.0)
         arrival = pd.Timestamp(order_week) + pd.Timedelta(weeks=math.ceil(lead))
-        if arrival == week:
+        snapshot = snapshots.get(sku)
+        # Everything that arrived after the snapshot being rolled forward, up to and including this week.
+        previous_week = (
+            pd.Timestamp(snapshot.as_of) - pd.Timedelta(days=6)
+            if snapshot is not None
+            else week - pd.Timedelta(weeks=1)
+        )
+        if previous_week < arrival <= week:
             arriving[sku] = arriving.get(sku, 0.0) + float(quantity)
         elif arrival > week:
             in_transit[sku] = in_transit.get(sku, 0.0) + float(quantity)
@@ -185,18 +196,51 @@ def _rolled_inventory(db: Session, org_id: uuid.UUID, week_lines: pd.DataFrame, 
     return _inventory_csv(rows)
 
 
+def _job_week(database: Database, job_id: uuid.UUID | None) -> pd.Timestamp | None:
+    """The replay week an earlier attempt of this job advanced to, if any."""
+    if job_id is None:
+        return None
+    with database.transaction() as db:
+        payload = db.scalar(select(Job.payload).where(Job.id == job_id))
+    recorded = (payload or {}).get("demo_week")
+    return pd.Timestamp(date.fromisoformat(str(recorded))) if recorded else None
+
+
+def _record_job_week(database: Database, job_id: uuid.UUID | None, week: pd.Timestamp) -> None:
+    if job_id is None:
+        return
+    with database.transaction() as db:
+        db.execute(
+            update(Job)
+            .where(Job.id == job_id)
+            .values(
+                payload=Job.payload.op("||")(func.jsonb_build_object("demo_week", week.date().isoformat()))
+            )
+        )
+
+
 def advance_week(
-    database: Database, settings: Settings, org_id: uuid.UUID, *, now: datetime
+    database: Database,
+    settings: Settings,
+    org_id: uuid.UUID,
+    *,
+    now: datetime,
+    job_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Ingest the next week of the bundled sample and a rolled inventory snapshot (demo organisations)."""
+    """Ingest the next week of the bundled sample and a rolled inventory snapshot (demo organisations).
+
+    With a ``job_id`` the week is recorded on the job first; a retry of that job completes the same week."""
     lines = sample_lines()
-    with database.tenant_tx(org_id) as db:
-        cursor = _latest_week(db, org_id)
-    remaining = lines.loc[lines["week"] > cursor] if cursor is not None else lines
-    if remaining.empty:
-        return {"advanced": False, "exhausted": True}
-    week = pd.Timestamp(remaining["week"].min())
-    week_lines = remaining.loc[remaining["week"] == week]
+    week = _job_week(database, job_id)
+    if week is None:
+        with database.tenant_tx(org_id) as db:
+            cursor = _latest_week(db, org_id)
+        remaining = lines.loc[lines["week"] > cursor] if cursor is not None else lines
+        if remaining.empty:
+            return {"advanced": False, "exhausted": True}
+        week = pd.Timestamp(remaining["week"].min())
+        _record_job_week(database, job_id, week)
+    week_lines = lines.loc[lines["week"] == week]
     result = _ingest(
         database,
         settings,
@@ -207,18 +251,25 @@ def advance_week(
         created_by=None,
         now=now,
     )
+    as_of = (week + pd.Timedelta(days=6)).date()
     with database.tenant_tx(org_id) as db:
-        inventory = _rolled_inventory(db, org_id, week_lines, week)
-    _ingest(
-        database,
-        settings,
-        org_id,
-        kind=UploadKind.INVENTORY,
-        filename=f"demo-inventory-{week.date().isoformat()}.csv",
-        data=inventory,
-        created_by=None,
-        now=now,
-    )
+        rolled = db.scalars(
+            select(InventorySnapshot.sku).where(
+                InventorySnapshot.org_id == org_id, InventorySnapshot.as_of == as_of
+            )
+        ).first()
+        inventory = None if rolled is not None else _rolled_inventory(db, org_id, week_lines, week)
+    if inventory is not None:  # a retried job whose earlier attempt already rolled this week skips it
+        _ingest(
+            database,
+            settings,
+            org_id,
+            kind=UploadKind.INVENTORY,
+            filename=f"demo-inventory-{week.date().isoformat()}.csv",
+            data=inventory,
+            created_by=None,
+            now=now,
+        )
     return {"advanced": True, "week": week.date().isoformat(), "lines": len(week_lines), "upload": result}
 
 
