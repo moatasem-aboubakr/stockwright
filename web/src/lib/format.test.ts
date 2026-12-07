@@ -9,6 +9,7 @@ import {
   formatPercent,
   formatRelative,
 } from "./format";
+import { useBrowserTimeZone } from "../test/timezone";
 
 describe("format", () => {
   it("formats numbers with a dash for missing values", () => {
@@ -23,6 +24,19 @@ describe("format", () => {
   it("formats dates and rejects invalid ones", () => {
     expect(formatDate("2026-12-07T10:00:00Z", "en-GB")).toBe("7 Dec 2026");
     expect(formatDate("not a date")).toBe("—");
+  });
+
+  it("formats date-only values as calendar dates whatever the browser's zone", () => {
+    useBrowserTimeZone("America/Los_Angeles");
+    expect(formatDate("2026-12-01", "en-US")).toBe("Dec 1, 2026");
+    // A timestamp still shows in the browser's zone (15:00 PST on 30 November).
+    expect(formatDate("2026-11-30T23:00:00Z", "en-US")).toBe("Nov 30, 2026");
+  });
+
+  it("formats date-only values in zones east of UTC", () => {
+    useBrowserTimeZone("Pacific/Kiritimati");
+    expect(formatDate("2026-12-01", "en-US")).toBe("Dec 1, 2026");
+    expect(formatDate("2026-11-30T23:00:00Z", "en-US")).toBe("Dec 1, 2026");
   });
 
   it("formats relative times", () => {

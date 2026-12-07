@@ -219,7 +219,10 @@ describe("model registry", () => {
     );
     // Refreshing the registry after the decision doesn't re-run the preview.
     expect(server.calls("GET /api/v1/orgs/:org/models/:id/gate-preview")).toHaveLength(1);
-    await userEvent.click(within(result).getByRole("button", { name: "Done" }));
+    // The result replaces the confirmation in the same dialog: focus moves to Done rather than falling
+    // to <body>, so Escape still reaches the dialog.
+    expect(within(result).getByRole("button", { name: "Done" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

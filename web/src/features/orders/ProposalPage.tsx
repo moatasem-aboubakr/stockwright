@@ -255,6 +255,11 @@ function DecisionPanel({ proposal, totals }: { proposal: ProposalDetail; totals:
   );
 }
 
+const SERVICE_VS_FILL =
+  "The service target is the chance of not running out over the lead time plus one review period; " +
+  "the fill rate is the share of units demanded that are sold. They measure different things and " +
+  "differ, especially when the budget, a minimum order or case packs change the order.";
+
 function SummaryPanel({ totals: t }: { totals: Totals }) {
   const diffFill =
     t.expectedFillRate !== null && t.rule.fillRate !== null
@@ -281,9 +286,10 @@ function SummaryPanel({ totals: t }: { totals: Totals }) {
           <Stat
             label="Expected fill rate"
             value={formatPercent(t.expectedFillRate)}
-            detail="Share of demand met until the next delivery"
+            detail="Share of the demand in the review cycle this order covers that it is expected to meet"
           />
         </StatGrid>
+        <p className="sw-muted sw-text-sm">{SERVICE_VS_FILL}</p>
         {t.budgetCap !== null ? (
           <div className="sw-stack">
             <Meter

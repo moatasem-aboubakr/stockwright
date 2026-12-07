@@ -207,6 +207,19 @@ describe("orders screens", () => {
       "38 of 100",
     );
     expect(screen.getByText("12 proposed, 26 by your rule")).toBeInTheDocument();
+    // Fill rate is measured over the review cycle the order covers (L to L+R), not until the next delivery,
+    // and the summary says how it differs from the service target.
+    expect(
+      screen.getByText(
+        "Share of the demand in the review cycle this order covers that it is expected to meet",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/until the next delivery/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /service target is the chance of not running out over the lead time plus one review period; the fill rate is the share of units demanded/,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("No inventory snapshot: 1")).toBeInTheDocument();
     expect(await screen.findByText("Lee Chen")).toBeInTheDocument();
 

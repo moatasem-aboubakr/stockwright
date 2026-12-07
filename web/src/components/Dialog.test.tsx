@@ -59,6 +59,46 @@ describe("Dialog", () => {
     expect(document.body).not.toHaveClass("sw-scroll-locked");
   });
 
+  it("places focus again when content swapped in place removes the focused element", async () => {
+    function Swapping() {
+      const [done, setDone] = useState(false);
+      const [open, setOpen] = useState(true);
+      if (!open) return null;
+      return done ? (
+        <Dialog
+          open
+          onClose={() => setOpen(false)}
+          title="Saved"
+          footer={
+            <button key="done" type="button" data-autofocus="" onClick={() => setOpen(false)}>
+              Done
+            </button>
+          }
+        />
+      ) : (
+        <Dialog
+          open
+          onClose={() => setOpen(false)}
+          title="Save?"
+          footer={
+            <button key="save" type="button" data-autofocus="" onClick={() => setDone(true)}>
+              Save
+            </button>
+          }
+        />
+      );
+    }
+    render(<Swapping />);
+    const dialog = screen.getByRole("dialog", { name: "Save?" });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    // React keeps the same dialog element; the Save button that held focus is removed (the keys stop
+    // React reusing its DOM node for Done, as it does for differently shaped content in real dialogs).
+    expect(screen.getByRole("dialog", { name: "Saved" })).toBe(dialog);
+    expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("ignores Escape while not dismissible", async () => {
     render(<Harness dismissible={false} />);
     await userEvent.click(screen.getByRole("button", { name: "Open" }));

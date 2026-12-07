@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { latestForecast, page, proposalDetail, upload } from "../features/product/fixtures";
 import { ORG_A, ORG_B, makeMe, membership } from "../test/fixtures";
-import { apiError, json, mockApi } from "../test/mockApi";
+import { apiError, json, mockApi, type Handler } from "../test/mockApi";
 import { renderApp } from "../test/render";
 
 const MEMBERS = [
@@ -400,4 +401,175 @@ describe("app shell and navigation", () => {
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/orgs");
   });
+});
+
+describe("switching organisation remounts the page", () => {
+  const orgs = [membership(ORG_A, "owner"), membership(ORG_B, "owner")];
+
+  it("shows the new organisation's name in the rename field and sends nothing on Save", async () => {
+    const server = mockApi({
+      "GET /api/v1/auth/me": () => json(200, makeMe(orgs)),
+      "PATCH /api/v1/orgs/:org": (request, p) =>
+        json(200, {
+          id: p.org,
+          name: (request.body as { name: string }).name,
+          slug: "renamed",
+          plan: "free",
+          created_at: "2026-11-01T00:00:00Z",
+        }),
+    });
+    renderApp(`/orgs/${ORG_A}/settings/organisation`);
+    expect(await screen.findByLabelText("Organisation name")).toHaveValue("Acme Hardware");
+
+    await userEvent.click(screen.getByRole("button", { name: /Organisation: Acme Hardware/ }));
+    await userEvent.click(screen.getByRole("link", { name: /Birch Books/ }));
+    await screen.findByRole("button", { name: /Organisation: Birch Books/ });
+
+    expect(screen.getByLabelText("Organisation name")).toHaveValue("Birch Books");
+    await userEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(server.calls("PATCH /api/v1/orgs/:org")).toHaveLength(0);
+  });
+
+  it("starts the new organisation's proposals at the first page", async () => {
+    const server = mockApi({
+      "GET /api/v1/auth/me": () => json(200, makeMe(orgs)),
+      "GET /api/v1/orgs/:org/members": () => json(200, MEMBERS),
+      "GET /api/v1/orgs/:org/order-proposals": (request, p) => {
+        const query = new URLSearchParams(request.search);
+        const offset = Number(query.get("offset") ?? 0);
+        const limit = Number(query.get("limit") ?? 50);
+        const total = p.org === ORG_A ? 120 : 5;
+        const count = Math.max(0, Math.min(limit, total - offset));
+        const prefix = p.org === ORG_A ? "aaaaaaaa" : "bbbbbbbb";
+        const items = Array.from({ length: count }, (_, i) =>
+          proposalDetail({
+            id: `${prefix}-0000-4000-8000-${String(offset + i).padStart(12, "0")}`,
+          }),
+        );
+        return json(200, page(items, total, offset, limit));
+      },
+    });
+    renderApp(`/orgs/${ORG_A}/orders`);
+    await screen.findAllByRole("rowheader");
+    for (const expected of ["21", "41"]) {
+      const next = screen.getByRole("button", { name: /Next/ });
+      await waitFor(() => expect(next).not.toHaveAttribute("aria-disabled", "true"));
+      await userEvent.click(next);
+      const nav = screen.getByRole("navigation", { name: /Proposals pagination/ });
+      await waitFor(() => expect(nav.textContent).toContain(`${expected}–`));
+    }
+
+    await userEvent.click(screen.getByRole("button", { name: /Organisation: Acme Hardware/ }));
+    await userEvent.click(screen.getByRole("link", { name: /Birch Books/ }));
+    await waitFor(() => expect(screen.getAllByRole("rowheader")).toHaveLength(5));
+    const orgBCalls = server
+      .calls("GET /api/v1/orgs/:org/order-proposals")
+      .filter((call) => call.path.includes(ORG_B));
+    expect(orgBCalls.length).toBeGreaterThan(0);
+    for (const call of orgBCalls) {
+      expect(new URLSearchParams(call.search).get("offset") ?? "0").toBe("0");
+    }
+    expect(screen.queryByText("No proposals yet.")).not.toBeInTheDocument();
+  });
+
+  // Each list keeps its previous page as placeholder data while the next one loads. That must never carry
+  // one organisation's rows into another's page: org A answers at once, org B's request is held open, and
+  // while it is in flight nothing of org A's may be on screen under org B's header.
+  const ACME_ONLY_ID = "aaaa0000-0000-4000-8000-00000000000a";
+  it.each<{
+    section: string;
+    route: string;
+    path: string;
+    marker: string;
+    body: unknown;
+    empty: unknown;
+  }>([
+    {
+      section: "proposals",
+      route: "orders",
+      path: "order-proposals",
+      marker: ACME_ONLY_ID,
+      body: page([proposalDetail({ id: ACME_ONLY_ID })]),
+      empty: page([]),
+    },
+    {
+      section: "audit log",
+      route: "settings/audit",
+      path: "audit",
+      marker: "acme-only-action",
+      body: {
+        entries: [
+          {
+            id: 42,
+            action: "acme-only-action",
+            actor_user_id: null,
+            actor_api_key_id: null,
+            target_type: "organization",
+            target_id: ORG_A,
+            ip: null,
+            details: {},
+            created_at: "2026-12-01T10:00:00Z",
+          },
+        ],
+        next_before: null,
+      },
+      empty: { entries: [], next_before: null },
+    },
+    {
+      section: "uploads",
+      route: "data",
+      path: "uploads",
+      marker: "acme-only-orders.csv",
+      body: page([upload({ id: ACME_ONLY_ID, filename: "acme-only-orders.csv" })]),
+      empty: page([]),
+    },
+    {
+      section: "forecasts",
+      route: "forecasts",
+      path: "forecasts/latest",
+      marker: "ACME-ONLY-SKU",
+      body: latestForecast({
+        items: [
+          {
+            sku: "ACME-ONLY-SKU",
+            recent_weekly_mean: 3,
+            next_week: { p10: 1, p50: 3, p90: 6 },
+            horizon_median_total: 24,
+          },
+        ],
+        total: 1,
+      }),
+      empty: page([]),
+    },
+  ])(
+    "shows none of the old organisation's $section while the new one loads",
+    async ({ route, path, marker, body, empty }) => {
+      let releaseB: () => void = () => undefined;
+      const list: Handler = (_request, p) =>
+        p.org === ORG_A
+          ? json(200, body)
+          : new Promise((resolve) => {
+              releaseB = () => resolve(json(200, empty));
+            });
+      mockApi({
+        "GET /api/v1/auth/me": () => json(200, makeMe(orgs)),
+        "GET /api/v1/orgs/:org/members": () => json(200, MEMBERS),
+        [`GET /api/v1/orgs/:org/${path}`]: list,
+      });
+      renderApp(`/orgs/${ORG_A}/${route}`);
+      const main = () => screen.getByRole("main");
+      await waitFor(() => expect(main().innerHTML).toContain(marker));
+
+      await userEvent.click(screen.getByRole("button", { name: /Organisation: Acme Hardware/ }));
+      await userEvent.click(screen.getByRole("link", { name: /Birch Books/ }));
+      await screen.findByRole("button", { name: /Organisation: Birch Books/ });
+
+      expect(main().innerHTML).not.toContain(marker);
+      for (const link of within(main()).queryAllByRole("link")) {
+        expect(link.getAttribute("href") ?? "").not.toContain(ACME_ONLY_ID);
+      }
+      await act(async () => releaseB());
+      expect(main().innerHTML).not.toContain(marker);
+    },
+  );
 });

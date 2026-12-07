@@ -40,7 +40,9 @@ export function OrgLayout() {
   return (
     <OrgContext value={value}>
       <AppShell nav="org">
-        <Outlet />
+        {/* Keyed by organisation: switching org (the switcher keeps the section) must remount the page,
+            so no form value, paging offset or saved-job state seeded from the old organisation survives. */}
+        <Outlet key={value.org.id} />
       </AppShell>
     </OrgContext>
   );

@@ -210,7 +210,7 @@ function DecisionPanel({ detail }: { detail: BacktestSkuDetail }) {
             term: "Weeks out of stock",
             detail: `${formatInteger(d.policy_stockout_weeks)} with Stockwright, ${formatInteger(d.rule_stockout_weeks)} with your rule`,
           },
-          { term: "Service target", detail: formatPercent(d.policy_service_level, { digits: 0 }) },
+          { term: "Service target", detail: formatPercent(d.policy_service_level, { digits: 1 }) },
           {
             term: "Your rule",
             detail: `Cover ${formatNumber(d.rule_cover_weeks, { digits: 0 })} weeks`,

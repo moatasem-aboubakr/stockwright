@@ -60,9 +60,17 @@ function toDate(value: string | Date | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A date-only string ("2026-12-01", an API `date` field) is a calendar date: `new Date()` reads it as UTC
+ * midnight, so it is formatted in UTC; in the browser's zone it would show the previous day west of UTC.
+ */
 export function formatDate(value: string | Date | null | undefined, locale?: string): string {
   const date = toDate(value);
-  return date ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date) : DASH;
+  if (!date) return DASH;
+  const timeZone = typeof value === "string" && DATE_ONLY.test(value) ? "UTC" : undefined;
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone }).format(date);
 }
 
 export function formatDateTime(value: string | Date | null | undefined, locale?: string): string {

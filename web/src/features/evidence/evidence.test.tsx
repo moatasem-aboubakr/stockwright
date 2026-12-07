@@ -416,7 +416,7 @@ describe("evidence page", () => {
             policy_fill_rate: 0.97,
             policy_average_on_hand: 9,
             policy_stockout_weeks: 1,
-            policy_service_level: 0.95,
+            policy_service_level: 0.995,
             rule_cover_weeks: 4,
             rule_fill_rate: 0.9,
             rule_average_on_hand: 12,
@@ -432,6 +432,9 @@ describe("evidence page", () => {
     expect(screen.getByRole("group", { name: /Moving average, 1 week ahead/ })).toBeInTheDocument();
     expect(screen.getByText("97.0% with Stockwright, 90.0% with your rule")).toBeInTheDocument();
     expect(screen.getByText("Simulated (60% of recent price)")).toBeInTheDocument();
+    // The highest allowed target is 99.5%; rounding it to "100%" would claim a level that can't be set.
+    expect(screen.getByText("99.5%")).toBeInTheDocument();
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText("Model"), "seasonal_naive");
     expect(
       screen.getByRole("group", { name: /Seasonal naive \(same week last year\), 1 week ahead/ }),

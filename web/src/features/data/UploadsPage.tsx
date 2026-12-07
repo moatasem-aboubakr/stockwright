@@ -1,6 +1,6 @@
 /** Uploads: send a CSV (with progress) and see the server's validation report; the list of uploads. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { api, unwrap } from "../../api/client";
@@ -73,15 +73,30 @@ function UploadPanel() {
   const { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors } =
     useFormErrors<"file" | "kind">();
 
+  // The organisation this panel is showing now, or null once it has unmounted. An upload can finish after
+  // the member switched organisation: its result is cached under the organisation it was sent to, and
+  // shown (report, link, toast) only if that organisation is still the one on screen.
+  const liveOrgId = useRef<string | null>(org.id);
+  useEffect(() => {
+    liveOrgId.current = org.id;
+    return () => {
+      liveOrgId.current = null;
+    };
+  }, [org.id]);
+
   const upload = useMutation({
-    mutationFn: (input: { kind: UploadKind; file: File }) =>
-      sendUpload(org.id, input.kind, input.file, { onProgress: setProgress }),
-    onSuccess: async (result) => {
+    mutationFn: (input: { orgId: string; kind: UploadKind; file: File }) =>
+      sendUpload(input.orgId, input.kind, input.file, { onProgress: setProgress }),
+    onSuccess: async (result, input) => {
+      queryClient.setQueryData(productKeys.upload(input.orgId, result.upload.id), result.upload);
+      const invalidated = queryClient.invalidateQueries({
+        queryKey: productKeys.uploads(input.orgId),
+      });
+      if (liveOrgId.current !== input.orgId) return;
       setOutcome(result);
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
-      queryClient.setQueryData(productKeys.upload(org.id, result.upload.id), result.upload);
-      await queryClient.invalidateQueries({ queryKey: productKeys.uploads(org.id) });
+      await invalidated;
       toast.show({
         tone: "success",
         title: result.created ? "File uploaded" : "Already uploaded",
@@ -90,7 +105,8 @@ function UploadPanel() {
           : "These exact bytes were uploaded before; showing that upload.",
       });
     },
-    onError: (error) => {
+    onError: (error, input) => {
+      if (liveOrgId.current !== input.orgId) return;
       setProgress(null);
       showApiError(error, { file: "file", kind: "kind" });
     },
@@ -127,7 +143,7 @@ function UploadPanel() {
     }
     setOutcome(null);
     setProgress({ loaded: 0, total: file.size });
-    upload.mutate({ kind, file });
+    upload.mutate({ orgId: org.id, kind, file });
   }
 
   const description = UPLOAD_KINDS.find((k) => k.value === kind)?.description;

@@ -2,7 +2,8 @@
  * A modal dialog (WAI-ARIA dialog pattern):
  *   - rendered in a portal; everything else on the page is made inert while it is open,
  *   - focus moves inside on open (to `initialFocusRef`, else the first field, else the dialog) and is
- *     trapped there; it returns to the element that opened it on close,
+ *     trapped there; if content swapped in place removes the focused element, focus is placed again
+ *     the same way; it returns to the element that opened it on close,
  *   - Escape and the close button dismiss it (unless `dismissible` is false while an action runs),
  *   - labelled by its title and described by its description.
  */
@@ -64,6 +65,16 @@ function isolate(container: HTMLElement): () => void {
   };
 }
 
+/** Initial focus: `initialFocusRef`, else `[data-autofocus]`, else the first field, else the panel. */
+function focusInitial(panel: HTMLElement, initialFocusRef?: RefObject<HTMLElement | null>) {
+  const target =
+    initialFocusRef?.current ??
+    panel.querySelector<HTMLElement>("[data-autofocus]") ??
+    panel.querySelector<HTMLElement>("input:not([disabled]), select, textarea") ??
+    panel;
+  target.focus();
+}
+
 export interface DialogProps {
   open: boolean;
   onClose: () => void;
@@ -114,12 +125,7 @@ function OpenDialog({
     if (!container || !panel) return undefined;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const restore = isolate(container);
-    const target =
-      initialFocusRef?.current ??
-      panel.querySelector<HTMLElement>("[data-autofocus]") ??
-      panel.querySelector<HTMLElement>("input:not([disabled]), select, textarea") ??
-      panel;
-    target.focus();
+    focusInitial(panel, initialFocusRef);
     return () => {
       restore();
       // If the opener went away (e.g. the row it belonged to was deleted), land on the page heading.
@@ -129,6 +135,18 @@ function OpenDialog({
     // Focus is placed once, when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A dialog can swap its content in place (a result replacing the form, recovery codes replacing the
+  // setup steps). React keeps this instance, and the focused button is removed, so focus falls to
+  // <body>, where the Escape and Tab handlers on the panel never see a key. After every render, if focus
+  // was lost that way and no dialog above this one holds it, place it again as on open.
+  useEffect(() => {
+    const container = containerRef.current;
+    const panel = panelRef.current;
+    if (!container || !panel || container.hasAttribute("inert")) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) focusInitial(panel, initialFocusRef);
+  });
 
   const requestClose = useCallback(() => {
     if (dismissibleRef.current) onCloseRef.current();

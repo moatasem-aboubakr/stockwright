@@ -263,7 +263,7 @@ function SupplyForm({ settings }: { settings: SupplySettings }) {
           <TextField
             label="Service target (%)"
             inputMode="decimal"
-            description="Chance of not running out before the next delivery, 50 to 99.5."
+            description="Chance of not running out over the lead time plus one review period, 50 to 99.5. This is not the fill rate (the share of units demanded that are sold), so the two differ."
             {...field("service_level")}
           />
           <TextField

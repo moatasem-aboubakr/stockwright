@@ -2,11 +2,12 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ORG_A, makeMe, membership } from "../../test/fixtures";
-import { apiError, json, type Handler } from "../../test/mockApi";
+import { ORG_A, ORG_B, makeMe, membership } from "../../test/fixtures";
+import { apiError, json, mockApi, type Handler } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
 import {
   FakeXhr,
+  MEMBERS,
   UPLOAD_ID,
   catalogItem,
   catalogSku,
@@ -169,6 +170,52 @@ describe("uploading a file", () => {
     const posts = server.calls("POST /api/v1/orgs/:org/uploads");
     expect(posts).toHaveLength(2);
     expect(posts[1]!.headers.get("X-CSRF-Token")).toBe("rotated");
+  });
+
+  // The upload is sent to the organisation it was started in; if the member switches organisation while it
+  // is in flight, its result must not appear (or be cached) under the new one.
+  it("keeps an upload that finishes after an org switch out of the new organisation", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered = false;
+    const server = mockApi({
+      "GET /api/v1/auth/me": () =>
+        json(200, makeMe([membership(ORG_A, "owner"), membership(ORG_B, "owner")])),
+      "GET /api/v1/orgs/:org/members": () => json(200, MEMBERS),
+      ...listRoutes,
+      "POST /api/v1/orgs/:org/uploads": async () => {
+        await held;
+        answered = true;
+        return json(201, upload({ filename: "acme-only-orders.csv", status: "accepted" }));
+      },
+      "GET /api/v1/orgs/:org/uploads/:id": (_request, p) =>
+        p.org === ORG_A
+          ? json(200, upload({ filename: "acme-only-orders.csv", status: "accepted" }))
+          : apiError(404, "not_found", "Upload not found."),
+    });
+    renderApp(`/orgs/${ORG_A}/data`);
+    const form = await screen.findByRole("form", { name: "Upload a file" });
+    await userEvent.upload(within(form).getByLabelText("File"), csv("acme-only-orders.csv"));
+    await userEvent.click(within(form).getByRole("button", { name: "Upload" }));
+    await screen.findByRole("progressbar");
+
+    await userEvent.click(screen.getByRole("button", { name: /Organisation: Acme Hardware/ }));
+    await userEvent.click(screen.getByRole("link", { name: /Birch Books/ }));
+    await screen.findByRole("button", { name: /Organisation: Birch Books/ });
+    release();
+    await waitFor(() => expect(answered).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(server.calls("POST /api/v1/orgs/:org/uploads")[0]!.path).toContain(ORG_A);
+    expect(screen.getByRole("button", { name: /Organisation: Birch Books/ })).toBeInTheDocument();
+    expect(screen.queryByText(/acme-only-orders\.csv/)).not.toBeInTheDocument();
+    expect(screen.queryByText("File uploaded")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open the full report" })).not.toBeInTheDocument();
+    expect(
+      server.calls("GET /api/v1/orgs/:org/uploads/:id").filter((c) => c.path.includes(ORG_B)),
+    ).toHaveLength(0);
   });
 
   it("explains the role needed to upload", async () => {
@@ -495,6 +542,9 @@ describe("supply settings", () => {
     renderApp(`/orgs/${ORG_A}/data/supply`);
     expect(await screen.findByText("These are the defaults")).toBeInTheDocument();
     const form = screen.getByRole("form", { name: "Supply settings" });
+    expect(within(form).getByLabelText("Service target (%)")).toHaveAccessibleDescription(
+      /^Chance of not running out over the lead time plus one review period, 50 to 99\.5\. This is not the fill rate/,
+    );
     const cover = within(form).getByLabelText("Cover (N weeks)");
     await userEvent.clear(cover);
     await userEvent.type(cover, "6");
