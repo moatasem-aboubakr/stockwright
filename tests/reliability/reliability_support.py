@@ -52,8 +52,10 @@ class WorkerProcess:
     def group_processes(self) -> dict[int, str]:
         """Live processes in the worker's process group: pid -> command line (the worker, its job children
         and multiprocessing's resource tracker)."""
+        # -ww: unlimited width. Without it, procps (Linux) cuts the command column to 80 characters when the
+        # output is piped, which hides "spawn_main" behind a long interpreter path; BSD ps (macOS) does not.
         listing = subprocess.run(
-            ["ps", "-A", "-o", "pid=,pgid=,stat=,command="],  # noqa: S607 - ps from PATH (macOS and Linux)
+            ["ps", "-A", "-ww", "-o", "pid=,pgid=,stat=,command="],  # noqa: S607 - ps from PATH (macOS and Linux)
             capture_output=True,
             text=True,
             check=True,

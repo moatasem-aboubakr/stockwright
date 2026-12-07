@@ -118,7 +118,8 @@ def test_requirements_are_hash_pinned_and_torch_is_left_to_the_gpu_kernel(built:
     for text in (cpu, gpu):
         entries = kaggle_build.split_requirements(text)
         assert entries
-        assert all("==" in e[0] and any("--hash=sha256:" in ln for ln in e) for e in entries)
+        unpinned = [e for e in entries if not ("==" in e[0] and any("--hash=sha256:" in ln for ln in e))]
+        assert unpinned == [], unpinned[:5]
         names = {kaggle_build.package_name(e) for e in entries}
         assert {"numpy", "lightgbm", "statsforecast", "matplotlib", "openpyxl"} <= names
         assert "torch" not in names

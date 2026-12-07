@@ -72,6 +72,8 @@ packages = ["src/stockwright"]
 # figures with matplotlib (tests/experiments/conftest.py smoke_run); `uv sync --locked` (CI, make setup) must
 # install it.
 default-groups = ["dev", "experiments"]
+# The uv line that wrote uv.lock; CI's setup-uv reads this instead of falling back to the latest release.
+required-version = ">=0.11.28,<0.12"
 
 [tool.ruff]
 line-length = 110
