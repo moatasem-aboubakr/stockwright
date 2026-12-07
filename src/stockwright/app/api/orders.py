@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, ConfigDict
 
-from stockwright.app.api.deps import AdminAccess, AnalystAccess, DbDep, NowDep, SettingsDep
+from stockwright.app.api.deps import AdminAccess, AnalystAccess, DbDep, NowDep, PlatformDep
 from stockwright.app.api.product_deps import Limit, Offset, Page, ReadAccess
 from stockwright.app.models import OrderProposal, ProposalStatus
 from stockwright.app.services import orders
@@ -66,10 +66,19 @@ def _detail(db: DbDep, org_id: uuid.UUID, proposal: OrderProposal) -> ProposalDe
     "/orgs/{org_id}/order-proposals", response_model=ProposalDetail, status_code=status.HTTP_201_CREATED
 )
 def create_proposal(
-    access: AnalystAccess, db: DbDep, settings: SettingsDep, now: NowDep, body: ProposalRequest | None = None
+    access: AnalystAccess,
+    db: DbDep,
+    platform: PlatformDep,
+    now: NowDep,
+    body: ProposalRequest | None = None,
 ) -> ProposalDetail:
     proposal = orders.create_proposal(
-        db, settings, access, run_id=body.forecast_run_id if body else None, now=now
+        db,
+        platform.settings,
+        platform.limiter,
+        access,
+        run_id=body.forecast_run_id if body else None,
+        now=now,
     )
     return _detail(db, access.org_id, proposal)
 

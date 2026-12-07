@@ -218,9 +218,12 @@ regression test, and `git log -S '<test name>'` finds the commit that added it w
   - Not measured: the plan limits go up to 5,000 SKUs (Team) and 20,000 (Business). If the cost keeps growing
     roughly in proportion to the SKU count, as it did from 42 to 1,000 SKUs, a single request would take
     several seconds at 5,000 SKUs and over ten at 20,000. That is an extrapolation, not a measurement.
-- **Status:** open. Recommended change: move proposal creation into a job (202 with a job id, as backtests
-  and forecasts already work) and add a per-organisation token bucket; until then, the API's thread pool is
-  shared by every tenant while one large proposal is computed.
+- **Mitigation (stage 4):** member-requested proposals now draw from a per-organisation token bucket
+  (`STOCKWRIGHT_RATE_LIMIT_PROPOSAL_ORG`, default 20 per hour; 429 `rate_limited` with `Retry-After`), so one
+  organisation cannot repeat large proposals back to back. Regression test:
+  `tests/product/test_regressions.py::test_member_proposals_draw_from_a_per_organisation_rate_limit`.
+- **Status:** open. The computation itself still runs inside the request: move proposal creation into a job
+  (202 with a job id, as backtests and forecasts already work) before serving catalogues near the plan limits.
 
 ## SEC-09: e-mail address redaction regex is quadratic in its input length
 

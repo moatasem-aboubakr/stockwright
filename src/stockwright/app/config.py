@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     rate_limit_email_send: RateLimitRule = RateLimitRule(capacity=3, refill_per_second=3 / 3600)
     rate_limit_mfa_session: RateLimitRule = RateLimitRule(capacity=10, refill_per_second=10 / 600)
     rate_limit_upload_org: RateLimitRule = RateLimitRule(capacity=30, refill_per_second=30 / 3600)
+    # Order proposals are computed inside the request (ISSUES.md SEC-08): a per-organisation budget keeps one
+    # tenant from occupying the API's thread pool with repeated large proposals.
+    rate_limit_proposal_org: RateLimitRule = RateLimitRule(capacity=20, refill_per_second=20 / 3600)
 
     # Email.
     email_backend: Literal["smtp", "file"] = "file"

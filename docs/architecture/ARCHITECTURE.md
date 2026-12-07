@@ -665,7 +665,8 @@ lists only the additional product modules.
 - Rate limits (Postgres token buckets; 429 `rate_limited` with `Retry-After`): login per IP and per account,
   register per IP, verification and reset e-mails per address, second-factor checks per user, uploads per org
   (`rate_limit_upload_org`, enforced in `services.uploads.create_upload` for `POST /uploads` and
-  `POST /ingest/orders` alike). Re-authentication by a signed-in user
+  `POST /ingest/orders` alike), member-requested order proposals per org (`rate_limit_proposal_org`, in
+  `services.orders.create_proposal`; the weekly cycle's drafts are not limited). Re-authentication by a signed-in user
   (`/auth/password/change`, `/auth/mfa/enable`, `/auth/mfa/recovery-codes`, `/auth/mfa/disable`,
   `DELETE /auth/account`) draws from the same buckets: `mfa_user` for codes and `login_account` for passwords.
   Progressive account lockout after repeated failures.
@@ -713,7 +714,7 @@ setting, with its default and meaning, is documented in [`deploy/.env.example`](
 | Database | `DATABASE_URL` (runtime role), `MIGRATION_DATABASE_URL` (owner role, used only by `stockwright migrate`), `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT_SECONDS`, `DATABASE_CONNECT_TIMEOUT_SECONDS`, `DATABASE_STATEMENT_TIMEOUT_MS` (15,000), `DATABASE_LOCK_TIMEOUT_MS` (5,000), `MIGRATIONS_DIR` |
 | Web | `APP_ORIGIN`, `COOKIE_SECURE`, `EXPOSE_OPENAPI`, `TRUSTED_PROXY_COUNT` (proxies whose `X-Forwarded-For` entries are trusted), `MAX_REQUEST_BODY_BYTES`, `MAX_UPLOAD_BYTES`, `METRICS_TOKEN` |
 | Sessions and authentication | `SESSION_IDLE_HOURS`, `SESSION_ABSOLUTE_DAYS`, `MFA_PENDING_MINUTES`, `SECRET_ENCRYPTION_KEY` (base64, 32 bytes), `PASSWORD_HASH_TIME_COST`, `PASSWORD_HASH_MEMORY_KIB`, `PASSWORD_HASH_PARALLELISM`, `LOCKOUT_THRESHOLD`, `LOCKOUT_BASE_SECONDS`, `LOCKOUT_MAX_SECONDS`, `VERIFY_EMAIL_TOKEN_HOURS`, `RESET_PASSWORD_TOKEN_MINUTES`, `INVITATION_TOKEN_DAYS` |
-| Rate limits (JSON `{capacity, refill_per_second}`) | `RATE_LIMIT_LOGIN_IP`, `RATE_LIMIT_LOGIN_ACCOUNT`, `RATE_LIMIT_REGISTER_IP`, `RATE_LIMIT_EMAIL_SEND`, `RATE_LIMIT_MFA_SESSION`, `RATE_LIMIT_UPLOAD_ORG` |
+| Rate limits (JSON `{capacity, refill_per_second}`) | `RATE_LIMIT_LOGIN_IP`, `RATE_LIMIT_LOGIN_ACCOUNT`, `RATE_LIMIT_REGISTER_IP`, `RATE_LIMIT_EMAIL_SEND`, `RATE_LIMIT_MFA_SESSION`, `RATE_LIMIT_UPLOAD_ORG`, `RATE_LIMIT_PROPOSAL_ORG` |
 | E-mail | `EMAIL_BACKEND` (`smtp` \| `file`), `EMAIL_OUTBOX_DIR`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SECURITY` (`starttls` \| `tls` \| `none`), `SMTP_TIMEOUT_SECONDS` |
 | Billing (optional) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_TEAM`, `STRIPE_PRICE_BUSINESS`, `STRIPE_API_BASE`, `STRIPE_WEBHOOK_TOLERANCE_SECONDS`, `STRIPE_TIMEOUT_SECONDS` |
 | Storage | `ARTIFACT_DIR` |

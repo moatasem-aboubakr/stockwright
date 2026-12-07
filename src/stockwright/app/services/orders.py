@@ -43,6 +43,7 @@ from stockwright.app.models import (
     Role,
     User,
 )
+from stockwright.app.security.rate_limit import RateLimiter
 from stockwright.app.security.spreadsheet import csv_cell
 from stockwright.app.services import audit
 from stockwright.app.services.access import OrgAccess
@@ -60,6 +61,9 @@ from stockwright.app.services.panel import (
 from stockwright.ml.constants import LEVELS
 from stockwright.ml.decision import ProtectionDemand, merchant_order_up_to, order_up_to, propose_orders
 from stockwright.ml.paths import lag1_autocorrelation, sample_paths
+
+# Rate-limit bucket of member-requested proposals, per organisation (weekly cycles are not limited).
+PROPOSAL_BUCKET: Final[str] = "proposal_org"
 
 RHO_LOOKBACK_WEEKS: Final[int] = 52
 PROTECTION_QUANTILES: Final[tuple[float, ...]] = (0.5, 0.8, 0.95, 0.99)
@@ -330,8 +334,16 @@ def _plan_lines(
 
 
 def create_proposal(
-    db: Session, settings: Settings, access: OrgAccess, *, run_id: uuid.UUID | None, now: datetime
+    db: Session,
+    settings: Settings,
+    limiter: RateLimiter,
+    access: OrgAccess,
+    *,
+    run_id: uuid.UUID | None,
+    now: datetime,
 ) -> OrderProposal:
+    """Draft a proposal for a member's request; draws from the organisation's proposal budget first."""
+    limiter.enforce(PROPOSAL_BUCKET, str(access.org_id), settings.rate_limit_proposal_org)
     return build_proposal(
         db, settings, access.org_id, run_id=run_id, created_by=access.user_id, actor=access.actor, now=now
     )

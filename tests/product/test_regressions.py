@@ -35,7 +35,8 @@ from product_support import (
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
 from stockwright.app.models import Role
-from stockwright.app.services import uploads
+from stockwright.app.security.rate_limit import bucket_key
+from stockwright.app.services import orders, uploads
 from stockwright.ml.data.contracts import IngestReference
 
 
@@ -489,3 +490,30 @@ def test_product_deactivated_after_the_forecast_is_not_ordered(
     assert body["totals"]["skipped"][sku] == "inactive"
     assert body["totals"]["skipped_by_reason"]["inactive"] == 1
     assert any(line["quantity"] > 0 for line in body["lines"])  # the other products are still ordered
+
+
+def test_member_proposals_draw_from_a_per_organisation_rate_limit(
+    platform: Platform,
+    make_account: Callable[..., Account],
+    make_org: Callable[..., uuid.UUID],
+    owner_conn: psycopg.Connection,
+) -> None:
+    """SEC-08: proposals are computed inside the request, so each organisation has a budget for them."""
+    owner = make_account("owner")
+    org_id = make_org(owner)
+    _proposal_ready(platform, owner, org_id)  # draws one token
+    owner_conn.execute(
+        "INSERT INTO rate_limits (key, tokens, updated_at) VALUES (%s, 0, clock_timestamp()) "
+        "ON CONFLICT (key) DO UPDATE SET tokens = 0, updated_at = clock_timestamp()",
+        (bucket_key(orders.PROPOSAL_BUCKET, str(org_id)),),
+    )
+    limited = owner.browser.post(f"/api/v1/orgs/{org_id}/order-proposals")
+    assert limited.status_code == 429
+    assert error_code(limited) == "rate_limited"
+    assert int(limited.headers["Retry-After"]) > 0
+    drafts = (
+        as_tenant(owner_conn, org_id)
+        .execute("SELECT count(*) FROM order_proposals WHERE org_id = %s", (org_id,))
+        .fetchone()
+    )
+    assert drafts == (1,)  # the refused request computed and stored nothing
