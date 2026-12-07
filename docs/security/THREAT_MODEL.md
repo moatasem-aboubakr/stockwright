@@ -107,5 +107,5 @@ Test paths are relative to `tests/`.
   30 s) instead of exiting (reliability suite, `tests/reliability/test_rel_database_outage.py`). Stale jobs are
   reaped only between jobs.
 - Stripe and SMTP integrations are tested against local fakes, not the real services.
-- Open: the e-mail address redaction regex (`services/emails.redact_addresses`) is quadratic in the length of
-  `@`-free runs; it only sees server-side error text, so no exploit path was found (ISSUES.md SEC-09).
+- Fixed in stage 4: the e-mail address redaction regex (`services/emails.redact_addresses`) was quadratic in the
+  length of `@`-free runs; it is anchored now (ISSUES.md SEC-09).

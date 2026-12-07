@@ -25,7 +25,11 @@ from stockwright.app.services.auth import find_active_user
 from stockwright.app.worker.registry import PermanentJobError
 
 # Anything shaped like an e-mail address (SMTP replies and SQL parameters echo recipients).
-_ADDRESS = re.compile(r"[^\s@<>()\"',;]+@[^\s@<>()\"',;]+")
+# The lookbehind lets a match start only at the beginning of a run of address characters. Without it the
+# engine retried every position of a long run that holds no "@" and rescanned to the run's end, which is
+# quadratic in the run's length (SEC-09); the matches are the same, since the leftmost one starts there
+# anyway.
+_ADDRESS = re.compile(r"(?<![^\s@<>()\"',;])[^\s@<>()\"',;]+@[^\s@<>()\"',;]+")
 
 
 class UnknownTemplateError(ValueError):

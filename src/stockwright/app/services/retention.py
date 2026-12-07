@@ -47,7 +47,8 @@ RETENTION_LOCK_ID = 7_202_613
 TERMINAL_JOB_STATUSES = (JobStatus.SUCCEEDED.value, JobStatus.FAILED.value, JobStatus.CANCELLED.value)
 _TERMINAL_UPLOAD_STATUSES = (UploadStatus.ACCEPTED.value, UploadStatus.REJECTED.value)
 # Mirrors services.emails.redact_addresses for text written before that redaction existed (POSIX ARE syntax).
-_SQL_ADDRESS_PATTERN = "[^[:space:]@<>()\"',;]+@[^[:space:]@<>()\"',;]+"
+# PostgreSQL's engine does not backtrack, so the lookbehind only keeps the two patterns identical.
+_SQL_ADDRESS_PATTERN = "(?<![^[:space:]@<>()\"',;])[^[:space:]@<>()\"',;]+@[^[:space:]@<>()\"',;]+"
 _SHA256_NAME = re.compile(r"^[0-9a-f]{64}$")
 
 _REDACT_EMAIL_JOBS = text(

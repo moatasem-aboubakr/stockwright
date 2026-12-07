@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 import smtplib
+import time
 from email.message import EmailMessage as MimeMessage
 from pathlib import Path
 from typing import Any, ClassVar
@@ -15,6 +16,7 @@ from pydantic import SecretStr
 
 from stockwright.app import email
 from stockwright.app.config import Settings
+from stockwright.app.services import emails
 
 
 def test_file_outbox_writes_complete_rfc5322_messages(tmp_path: Path) -> None:
@@ -127,3 +129,28 @@ def test_implicit_tls_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
     email.SmtpBackend(settings).send(email.security_notice_message("ada@example.com", "x", "https://x"))
     [smtp] = FakeSmtp.instances
     assert [name for name, _ in smtp.calls] == ["send", "quit"]  # no credentials configured, no STARTTLS
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("SMTP refused <ann@example.com>: 550", "SMTP refused <[address]>: 550"),
+        ("to a@b.com, c@d.org; e@f.io", "to [address], [address]; [address]"),
+        ("a@b@c", "[address]@c"),
+        ("no address here", "no address here"),
+        ("@@x@@", "@@x@@"),
+        ("tab\tu@v\tw", "tab\t[address]\tw"),
+    ],
+)
+def test_redaction_replaces_every_address_and_nothing_else(text: str, expected: str) -> None:
+    assert emails.redact_addresses(text) == expected
+
+
+def test_redaction_is_linear_in_runs_without_an_address() -> None:
+    """SEC-09: a long run with no "@" made the earlier pattern retry every position (quadratic: 14 s
+    for 100,000 characters on the development machine); anchoring the match keeps it in milliseconds."""
+    text = "x" * 100_000 + " ann@example.com"
+    started = time.perf_counter()
+    redacted = emails.redact_addresses(text)
+    assert time.perf_counter() - started < 0.5
+    assert redacted.endswith(" [address]")
