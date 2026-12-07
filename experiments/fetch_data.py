@@ -49,7 +49,7 @@ def fetch(raw_dir: Path) -> Path:
     zip_path = raw_dir / "online_retail_ii.zip"
     if not zip_path.exists():
         print(f"downloading {URL}")
-        urllib.request.urlretrieve(URL, zip_path)  # noqa: S310 - fixed https URL, verified by hash below
+        urllib.request.urlretrieve(URL, zip_path)  # fixed https URL, verified by the hash below
     if sha256(zip_path) != ZIP_SHA256:
         sys.exit(f"checksum mismatch for {zip_path}; delete it and retry")
     xlsx_path = raw_dir / XLSX_NAME

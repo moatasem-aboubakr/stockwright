@@ -1,0 +1,113 @@
+{
+  "name": "preregistered-full",
+  "description": "The full pre-registered protocol (docs/experiments/PREREGISTRATION.md). Runs on Kaggle, not on a laptop.",
+  "mode": "full",
+  "seed": 20261207,
+  "calendar": {
+    "first_origin": "2011-04-25",
+    "n_origins": 24,
+    "splits": {"warmup": 8, "development": 12, "confirmation": 4},
+    "horizon": 8,
+    "expected_panel_start": "2009-12-07",
+    "expected_panel_end": "2011-11-28",
+    "expected_closures": ["2009-12-28", "2010-12-27"]
+  },
+  "sku_filter": {
+    "min_history_weeks": 52,
+    "min_nonzero_weeks": 12,
+    "expected_count": 2775,
+    "expected_classes": {"lumpy": 1666, "erratic": 836, "intermittent": 173, "smooth": 100},
+    "max_skus": null
+  },
+  "tenancy": {
+    "n_tenants": 3,
+    "profiles": {
+      "T0": {"profile": "domestic", "lead_time_mean_weeks": 1.5, "lead_time_cv": 0.3},
+      "T1": {"profile": "mixed", "lead_time_mean_weeks": 2.5, "lead_time_cv": 0.4},
+      "T2": {"profile": "import", "lead_time_mean_weeks": 4.0, "lead_time_cv": 0.5}
+    },
+    "lead_time_max_weeks": 6,
+    "unit_cost_factor": 0.6,
+    "holding_rate": 0.25
+  },
+  "models": [
+    {"label": "naive", "name": "naive"},
+    {"label": "seasonal_naive", "name": "seasonal_naive"},
+    {"label": "moving_average", "name": "moving_average"},
+    {"label": "croston_sba", "name": "croston_sba"},
+    {"label": "tsb", "name": "tsb"},
+    {"label": "ets", "name": "ets"},
+    {"label": "lightgbm", "name": "lightgbm", "params": {"num_threads": 4}},
+    {
+      "label": "lightgbm_seed2",
+      "name": "lightgbm",
+      "params": {"num_threads": 4, "seed": 20261208},
+      "role": "gate_arm"
+    },
+    {
+      "label": "chronos2",
+      "name": "chronos2",
+      "params": {"batch_size": 256},
+      "tsfm": true,
+      "weights": {"repo": "amazon/chronos-2", "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"}
+    },
+    {
+      "label": "chronos_bolt_small",
+      "name": "chronos_bolt_small",
+      "params": {"batch_size": 256},
+      "tsfm": true,
+      "weights": {"repo": "amazon/chronos-bolt-small", "revision": "772f3d25d38aec6d914c8949dab4462e2d46f5d8"}
+    }
+  ],
+  "backtest": {
+    "refit_every": 4,
+    "calibration_window": 8,
+    "min_bin_size": 50,
+    "tracking_step": 0.05,
+    "variants": ["none", "global", "mondrian", "tracking"]
+  },
+  "selection": {"champion_scope": "per_tenant"},
+  "scoring": {
+    "baseline": "seasonal_naive",
+    "n_bootstrap": 10000,
+    "confidence": 0.95,
+    "alpha": 0.05,
+    "coverage_tolerance_pp": 3.0,
+    "h2_intervals": [80, 95],
+    "uncalibrated_report_models": ["lightgbm", "chronos2"],
+    "pit_bins": 10,
+    "skill_ratio_clip": [0.01, 100.0]
+  },
+  "decisions": {
+    "review_period": 1,
+    "n_paths": 1000,
+    "service_levels": [0.5, 0.7, 0.8, 0.9, 0.95, 0.98],
+    "merchant_cover_weeks": [2, 3, 4, 6, 8],
+    "merchant_lookback_weeks": 8,
+    "h1_cover_weeks": 4,
+    "n_bootstrap": 10000,
+    "autocorrelation_shrinkage": 10.0,
+    "sensitivity": {"holding_rates": [0.15, 0.25, 0.35], "unit_cost_factors": [0.5, 0.6, 0.7]}
+  },
+  "gate": {
+    "arm_a": "lightgbm",
+    "arm_b": "lightgbm_seed2",
+    "alpha": 0.05,
+    "block": 3,
+    "n_boot": 5000,
+    "n_replays": 500,
+    "improvements": [0.05, 0.1],
+    "max_false_promotion_rate": 0.05,
+    "lineage_first_window": 6,
+    "lineage_step": 2
+  },
+  "ops": {
+    "upload_weeks": 8,
+    "n_trials": 20,
+    "block_rows": 50,
+    "duplicate_orders": 5,
+    "date_offsets_days": [365, -90, 60, 730],
+    "burst_share": 0.25,
+    "weekly_cycle_service_level": 0.95
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "extends": "full.json",
+  "name": "smoke",
+  "description": "End-to-end plumbing check on a tiny panel (synthetic by default). Its numbers are not results.",
+  "mode": "smoke",
+  "calendar": {
+    "n_origins": 6,
+    "splits": {"warmup": 2, "development": 2, "confirmation": 2}
+  },
+  "sku_filter": {"max_skus": 20},
+  "synthetic": {"n_skus": 26},
+  "models": [
+    {"label": "naive", "name": "naive"},
+    {"label": "seasonal_naive", "name": "seasonal_naive"},
+    {"label": "moving_average", "name": "moving_average"},
+    {"label": "croston_sba", "name": "croston_sba"},
+    {"label": "tsb", "name": "tsb"},
+    {"label": "ets", "name": "ets"},
+    {"label": "lightgbm", "name": "lightgbm", "params": {"num_threads": 1, "n_estimators": 20}},
+    {
+      "label": "lightgbm_seed2",
+      "name": "lightgbm",
+      "params": {"num_threads": 1, "n_estimators": 20, "seed": 20261208},
+      "role": "gate_arm"
+    }
+  ],
+  "scoring": {"n_bootstrap": 200},
+  "decisions": {"n_paths": 200, "n_bootstrap": 200},
+  "gate": {
+    "block": 1,
+    "n_boot": 200,
+    "n_replays": 20,
+    "lineage_first_window": 2,
+    "lineage_step": 1
+  },
+  "ops": {"n_trials": 2, "block_rows": 10, "duplicate_orders": 2}
+}
