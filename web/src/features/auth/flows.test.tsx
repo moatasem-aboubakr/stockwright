@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -57,7 +57,7 @@ describe("sign-up", () => {
 
 describe("e-mail links", () => {
   it("verifies the address exactly once and removes the token from the URL", async () => {
-    window.history.replaceState(null, "", "/verify-email#token=tok_1234567890abcdef");
+    window.history.replaceState(null, "", "/verify-email#token=tok_1234567890abcdef"); // gitleaks:allow - synthetic token
     const server = mockApi({
       "GET /api/v1/auth/me": anonymous,
       "POST /api/v1/auth/verify-email": () =>
@@ -68,7 +68,7 @@ describe("e-mail links", () => {
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
     expect(server.calls("POST /api/v1/auth/verify-email")).toHaveLength(1);
     expect(server.calls("POST /api/v1/auth/verify-email")[0]?.body).toEqual({
-      token: "tok_1234567890abcdef",
+      token: "tok_1234567890abcdef", // gitleaks:allow - synthetic token
     });
     expect(window.location.hash).toBe("");
   });
@@ -151,11 +151,44 @@ describe("e-mail links", () => {
       "quiet maple river lantern",
     );
     await userEvent.click(screen.getByRole("button", { name: "Change password" }));
-    const message = await screen.findByText(
-      "The request is invalid. Token: String should have at least 16 characters.",
+    // The token is not on screen, so the summary names it in words (no link) and takes focus.
+    const summary = await screen.findByRole("group", { name: "There is a problem" });
+    expect(summary).toHaveTextContent("Token: String should have at least 16 characters");
+    expect(within(summary).queryByRole("link")).not.toBeInTheDocument();
+    await waitFor(() => expect(summary).toHaveFocus());
+  });
+
+  it("lists every flagged field, including ones the form doesn't show", async () => {
+    window.history.replaceState(null, "", "/reset-password#token=short");
+    mockApi({
+      "GET /api/v1/auth/me": anonymous,
+      "POST /api/v1/auth/password/reset": () =>
+        apiError(422, "validation_error", "The request is invalid.", {
+          errors: [
+            { loc: ["body", "token"], msg: "String should have at least 16 characters" },
+            { loc: ["body", "new_password"], msg: "Use a less common password." },
+          ],
+        }),
+    });
+    renderApp("/reset-password");
+    const password = await screen.findByLabelText("New password");
+    await userEvent.type(password, "quiet maple river lantern");
+    await userEvent.type(
+      screen.getByLabelText("Confirm new password"),
+      "quiet maple river lantern",
     );
-    expect(message.closest('[role="alert"]')).not.toBeNull();
-    await waitFor(() => expect(message.closest("[data-form-error]")).toHaveFocus());
+    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    const summary = await screen.findByRole("group", { name: "There are 2 problems" });
+    await waitFor(() => expect(summary).toHaveFocus());
+    // The visible field links to its input and keeps its inline error; the hidden one is text.
+    const link = within(summary).getByRole("link", {
+      name: "New password: Use a less common password.",
+    });
+    expect(summary).toHaveTextContent("Token: String should have at least 16 characters");
+    expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(password).toHaveAccessibleDescription(/Use a less common password\./);
+    await userEvent.click(link);
+    expect(password).toHaveFocus();
   });
 
   it("explains an incomplete reset link", async () => {

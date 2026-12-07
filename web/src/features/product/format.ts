@@ -190,3 +190,8 @@ export function countsAt(source: unknown, ...path: string[]): Record<string, num
   }
   return result;
 }
+
+/** "1 origin", "12 held-out origins" (forecast origins of a backtest). */
+export function originCount(count: number, qualifier = ""): string {
+  return `${formatInteger(count)} ${qualifier}origin${count === 1 ? "" : "s"}`;
+}

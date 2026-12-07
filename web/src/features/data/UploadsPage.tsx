@@ -12,6 +12,7 @@ import { Badge } from "../../components/Badge";
 import { Button, ButtonLink } from "../../components/Button";
 import { DateTime } from "../../components/DateTime";
 import { Field, SelectField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { Panel } from "../../components/Page";
 import { Pagination } from "../../components/Pagination";
@@ -69,9 +70,8 @@ function UploadPanel() {
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { formRef, fieldErrors, formError, showErrors, showApiError, clearErrors } = useFormErrors<
-    "file" | "kind"
-  >();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors } =
+    useFormErrors<"file" | "kind">();
 
   const upload = useMutation({
     mutationFn: (input: { kind: UploadKind; file: File }) =>
@@ -151,6 +151,7 @@ function UploadPanel() {
         noValidate
         aria-label="Upload a file"
       >
+        <ErrorSummary items={summary} />
         <div className="sw-form-row">
           <SelectField
             label="What's in the file"
@@ -302,7 +303,7 @@ function UploadList() {
           empty="No uploads yet."
         />
         <Pagination
-          label="Uploads pages"
+          label="Uploads pagination"
           {...paging.pagination(list.data?.total, list.isPlaceholderData)}
         />
       </div>

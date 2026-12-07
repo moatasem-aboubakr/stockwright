@@ -8,6 +8,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { usePageTitle } from "../../components/Page";
 import { PasswordField } from "../../components/PasswordField";
@@ -27,7 +28,7 @@ export function SignInPage() {
   const [params] = useSearchParams();
   const next = safeNextPath(params.get("next"));
   const notice = (location.state as AuthNotice | null)?.notice;
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } = useFormErrors<
     "email" | "password"
   >();
   const [email, setEmail] = useState("");
@@ -97,6 +98,7 @@ export function SignInPage() {
         </Alert>
       )}
       <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <TextField
           label="E-mail address"
           type="email"

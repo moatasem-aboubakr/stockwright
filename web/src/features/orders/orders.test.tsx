@@ -232,6 +232,8 @@ describe("orders screens", () => {
     const dialog = screen.getByRole("dialog", { name: "Why order 12 of MUG-BLUE?" });
     expect(dialog).toHaveTextContent("14 on hand plus 6 on order");
     expect(dialog).toHaveTextContent("an inventory position of 20");
+    // Over lead time plus review period: 22 expected in the lead time + 11 in the review cycle (not 11).
+    expect(dialog).toHaveTextContent("Expected demand over that time: 33 units.");
     expect(within(dialog).getByText("95% chance of selling at most")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("an order-up-to level of 30.4 units");
     expect(dialog).toHaveTextContent("Rounded up to whole cases of 6 (2 cases).");

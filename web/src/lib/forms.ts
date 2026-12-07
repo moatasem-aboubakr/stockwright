@@ -24,41 +24,162 @@ export function unplacedValidationError(error: ApiError): ApiError {
   });
 }
 
+/** One line of a form's error summary. `targetId` is the control to focus, or null when it isn't shown. */
+export interface ErrorSummaryItem {
+  label: string;
+  message: string;
+  targetId: string | null;
+}
+
+function collapseSpace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function visibleText(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  for (const extra of copy.querySelectorAll(".sw-field__optional")) extra.remove();
+  return collapseSpace(copy.textContent);
+}
+
+const CONTROLS = "input:not([type=hidden]), select, textarea";
+
 /**
- * Error state for a form: per-field messages plus one form-level error. When errors are set, focus moves
- * to the first invalid field (or the form's alert), so the person hears what to fix (WCAG 3.3.1).
+ * The summary of a form's errors, read from what is actually rendered: every inline field error (in page
+ * order, linked to its control and named by the control's label), then any flagged field the form doesn't
+ * render (named after the API's field name, with no link).
+ */
+export function collectErrorSummary(
+  form: HTMLElement,
+  flagged: readonly (readonly [field: string, message: string])[],
+): ErrorSummaryItem[] {
+  const owners = new Map<string, HTMLElement>();
+  for (const element of form.querySelectorAll<HTMLElement>("[aria-describedby]")) {
+    for (const id of (element.getAttribute("aria-describedby") ?? "").split(/\s+/)) {
+      if (id && !owners.has(id)) owners.set(id, element);
+    }
+  }
+  const remaining = [...flagged];
+  const items: ErrorSummaryItem[] = [];
+  for (const error of form.querySelectorAll<HTMLElement>(".sw-field__error[id]")) {
+    const message = visibleText(error);
+    const owner = owners.get(error.id);
+    let control: HTMLElement | null = null;
+    let label = "";
+    if (owner instanceof HTMLFieldSetElement) {
+      control = owner.querySelector<HTMLElement>(CONTROLS);
+      label = visibleText(owner.querySelector("legend") ?? owner);
+    } else if (owner) {
+      control = owner;
+      const labels = (owner as HTMLInputElement).labels;
+      label = labels?.[0] ? visibleText(labels[0]) : (owner.getAttribute("aria-label") ?? "");
+    }
+    // The inline text is read back with whitespace collapsed; compare the API's message the same way.
+    const matched = remaining.findIndex(
+      ([, flaggedMessage]) => collapseSpace(flaggedMessage) === message,
+    );
+    const [field] = matched >= 0 ? (remaining.splice(matched, 1)[0] ?? []) : [];
+    items.push({
+      label: label || (field ? fieldLabel(field) : "This field"),
+      message,
+      targetId: control && control.id !== "" ? control.id : null,
+    });
+  }
+  for (const [field, message] of remaining) {
+    items.push({ label: fieldLabel(field), message, targetId: null });
+  }
+  return items;
+}
+
+/**
+ * Error state for a form: per-field messages plus one form-level error, and focus management so the
+ * person hears what to fix (WCAG 3.3.1):
+ *   - one flagged field that is on screen: its inline error is shown and focus moves to the field;
+ *   - several flagged fields, or any flagged field the form doesn't render (for example the token of an
+ *     e-mail link, which is not an input): an error summary at the top of the form lists every one,
+ *     linking to the fields that are on screen, and receives focus; the inline errors stay;
+ *   - an error that isn't about a field: the form-level error (FormError) is shown and focused.
  *
- * A server validation error can name a field the form doesn't render (for example the token of an e-mail
- * link, which is not an input). If none of the flagged fields is on screen, the error is shown at form
- * level instead, so a failed submission is never silent.
+ * Forms render `<ErrorSummary items={summary} />` as the first child of the form and `<FormError>` above
+ * the submit button. A form that doesn't render the summary still never fails silently: errors for fields
+ * it doesn't show then fall back to the form-level error.
  */
 export function useFormErrors<Field extends string>() {
   const formRef = useRef<HTMLFormElement>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const [formError, setFormError] = useState<unknown>(null);
+  const [summary, setSummary] = useState<ErrorSummaryItem[]>([]);
   const [version, setVersion] = useState(0);
-  /** The API error behind the current field errors, until we know at least one of them is shown. */
-  const unplaced = useRef<ApiError | null>(null);
+  const [summaryVersion, setSummaryVersion] = useState(0);
+  /** The flagged fields of the latest showErrors call, until the effect has placed them. */
+  const flagged = useRef<[string, string][] | null>(null);
+  /** The summary being shown, read by the effect that focuses it. */
+  const shown = useRef<ErrorSummaryItem[]>([]);
+  /** The API error behind the current field errors, for the form-level fallback. */
+  const source = useRef<ApiError | null>(null);
+  /** The fallback put errors at form level: focus that message rather than a field. */
+  const preferFormError = useRef(false);
 
   useEffect(() => {
     if (version === 0) return;
     const form = formRef.current;
-    const invalid = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
-    const fallback = unplaced.current;
-    unplaced.current = null;
-    if (!invalid && fallback) {
-      // Re-render with the error at form level; the next run of this effect focuses it.
-      setFieldErrors({});
-      setFormError(unplacedValidationError(fallback));
-      setVersion((v) => v + 1);
-      return;
+    const fields = flagged.current;
+    flagged.current = null;
+    if (form && fields && fields.length > 0) {
+      const items = collectErrorSummary(form, fields);
+      if (items.length > 1 || items.some((item) => item.targetId === null)) {
+        shown.current = items;
+        setSummary(items);
+        setSummaryVersion((v) => v + 1);
+        return;
+      }
     }
-    const target = invalid ?? form?.querySelector<HTMLElement>("[data-form-error]");
+    setSummary([]);
+    const formLevel = preferFormError.current
+      ? form?.querySelector<HTMLElement>("[data-form-error]")
+      : null;
+    preferFormError.current = false;
+    const target =
+      formLevel ??
+      form?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+      form
+        ?.querySelector<HTMLElement>(".sw-field__error[id]")
+        ?.closest("fieldset")
+        ?.querySelector<HTMLElement>(CONTROLS) ??
+      form?.querySelector<HTMLElement>("[data-form-error]");
     target?.focus();
   }, [version]);
 
+  useEffect(() => {
+    if (summaryVersion === 0) return;
+    const form = formRef.current;
+    const element = form?.querySelector<HTMLElement>("[data-error-summary]");
+    if (element) {
+      element.focus();
+      return;
+    }
+    // This form doesn't render an ErrorSummary: restate errors for fields it doesn't show at form level.
+    const unplaced = shown.current.filter((item) => item.targetId === null);
+    if (unplaced.length > 0) {
+      const base = source.current;
+      setFormError(
+        base
+          ? unplacedValidationError(base)
+          : new Error(unplaced.map((i) => `${i.label}: ${i.message}`).join(" ")),
+      );
+      setSummary([]);
+      preferFormError.current = true;
+      setVersion((v) => v + 1);
+      return;
+    }
+    form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [summaryVersion]);
+
   const showErrors = useCallback((fields: Partial<Record<Field, string>>, form: unknown = null) => {
-    unplaced.current = null;
+    flagged.current = Object.entries(fields).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    );
+    source.current = null;
+    preferFormError.current = false;
     setFieldErrors(fields);
     setFormError(form);
     setVersion((v) => v + 1);
@@ -75,18 +196,20 @@ export function useFormErrors<Field extends string>() {
         }
       }
       showErrors(fields, Object.keys(fields).length > 0 ? null : error);
-      if (isApiError(error) && Object.keys(fields).length > 0) unplaced.current = error;
+      if (isApiError(error) && Object.keys(fields).length > 0) source.current = error;
     },
     [showErrors],
   );
 
   const clearErrors = useCallback(() => {
-    unplaced.current = null;
+    flagged.current = null;
+    source.current = null;
     setFieldErrors({});
     setFormError(null);
+    setSummary([]);
   }, []);
 
-  return { formRef, fieldErrors, formError, showErrors, showApiError, clearErrors };
+  return { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors };
 }
 
 export const PASSWORD_MIN_LENGTH = 12;

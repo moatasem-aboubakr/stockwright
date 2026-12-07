@@ -454,7 +454,7 @@ function LinesPanel({ lines, totals }: { lines: ProposalLine[]; totals: Totals }
           empty={showAll ? "No lines match." : "Nothing to order for these SKUs."}
         />
         <Pagination
-          label="Line pages"
+          label="Order lines pagination"
           hasPrevious={current > 0}
           hasNext={current < pageCount - 1}
           onPrevious={() => setPage(current - 1)}
@@ -492,6 +492,12 @@ export function ExplainDialog({
   const leadCv = numberAt(d, "lead_time", "cv");
   const asOf = stringAt(d, "inventory_as_of");
   const notes = lineNotes(line);
+  // The protection interval is the lead time plus the review period: its expected demand is the lead-time
+  // demand plus the review cycle's (expected_cycle_demand alone covers only the review period).
+  const leadDemand = numberAt(d, "expected_lead_time_demand");
+  const cycleDemand = numberAt(d, "expected_cycle_demand");
+  const protectionDemand =
+    leadDemand !== null && cycleDemand !== null ? leadDemand + cycleDemand : null;
   return (
     <Dialog
       open
@@ -520,7 +526,7 @@ export function ExplainDialog({
               Lead time {leadMean === null ? "—" : `${formatNumber(leadMean, { digits: 1 })} weeks`}
               {leadCv !== null ? ` (variability ${formatNumber(leadCv, { digits: 2 })})` : ""} plus
               the {review ?? "—"}-week review period. Expected demand over that time:{" "}
-              {formatUnits(numberAt(d, "expected_cycle_demand"))} units.
+              {formatUnits(protectionDemand)} units.
             </p>
             {quantiles.length > 0 && (
               <DescriptionList

@@ -47,15 +47,33 @@ describe("authentication flow", () => {
     });
   });
 
-  it("validates required fields before calling the API and moves focus to the first error", async () => {
+  it("validates required fields before calling the API and summarises every error", async () => {
     const server = mockApi({ "GET /api/v1/auth/me": () => apiError(401, "not_authenticated") });
     renderApp("/sign-in");
     await userEvent.click(await screen.findByRole("button", { name: "Sign in" }));
     const email = screen.getByLabelText("E-mail address");
     expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
+    // Two problems: the summary at the top of the form takes focus and links to each field.
+    const summary = screen.getByRole("group", { name: "There are 2 problems" });
+    expect(summary).toHaveFocus();
+    const links = within(summary).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      expect.stringMatching(/^E-mail address: /),
+      "Password: Enter your password.",
+    ]);
+    await userEvent.click(links[0]!);
     expect(email).toHaveFocus();
-    expect(screen.getByText("Enter your password.")).toBeInTheDocument();
     expect(server.calls("POST /api/v1/auth/login")).toHaveLength(0);
+  });
+
+  it("moves focus straight to the field when only one is invalid", async () => {
+    mockApi({ "GET /api/v1/auth/me": () => apiError(401, "not_authenticated") });
+    renderApp("/sign-in");
+    await userEvent.type(await screen.findByLabelText("E-mail address"), "sam@example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(screen.getByLabelText("Password")).toHaveFocus();
+    expect(screen.queryByRole("group", { name: /problem/ })).not.toBeInTheDocument();
   });
 
   it("shows wrong-credential and rate-limit errors on the form", async () => {

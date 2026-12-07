@@ -36,6 +36,10 @@ export const productKeys = {
   models: (orgId: string) => ["org", orgId, "models"] as const,
   modelList: (orgId: string) => ["org", orgId, "models", "list"] as const,
   gateDecisions: (orgId: string) => ["org", orgId, "models", "gate-decisions"] as const,
+  /** Outside "models" on purpose: refreshing the registry after a decision must not re-run the preview. */
+  gatePreview: (orgId: string, modelId: string) => ["org", orgId, "gate-preview", modelId] as const,
+  /** Every monitoring view of the organisation (any model version). */
+  monitoringAll: (orgId: string) => ["org", orgId, "monitoring"] as const,
   monitoring: (orgId: string, modelVersionId: string | null) =>
     ["org", orgId, "monitoring", modelVersionId] as const,
 };

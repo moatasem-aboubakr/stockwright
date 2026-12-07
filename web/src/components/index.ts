@@ -16,6 +16,7 @@ export {
   TextareaField,
   type SelectOption,
 } from "./Field";
+export { ErrorSummary } from "./ErrorSummary";
 export { FormError } from "./FormError";
 export { Icon, type IconName } from "./Icon";
 export { MenuButton } from "./MenuButton";

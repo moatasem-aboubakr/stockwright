@@ -6,6 +6,7 @@ import { isApiError } from "../../api/errors";
 import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { usePageTitle } from "../../components/Page";
 import { PasswordField } from "../../components/PasswordField";
@@ -27,7 +28,8 @@ export function SignUpPage() {
   const [params] = useSearchParams();
   const next = params.get("next");
   const signInLink = `/sign-in${next ? `?next=${encodeURIComponent(safeNextPath(next))}` : ""}`;
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<Field>();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
+    useFormErrors<Field>();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -85,6 +87,7 @@ export function SignUpPage() {
     >
       <h1 className="sw-auth__title">Create an account</h1>
       <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <TextField
           label="Your name"
           name="name"

@@ -118,11 +118,19 @@ describe("forecasts page", () => {
     ]);
     const points = within(chart).getAllByRole("img");
     expect(points).toHaveLength(3);
+    // One tab stop for the whole chart; the arrow keys, Home and End move between weeks.
+    expect(points.map((p) => p.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
     points[0]!.focus();
     expect(points[0]).toHaveAccessibleName(
       new RegExp(`^Week of ${formatWeek("2026-12-07")}: median 11 units, 50% interval`),
     );
     expect(await screen.findByText("Median")).toBeInTheDocument();
+    await userEvent.keyboard("{End}");
+    expect(points[2]).toHaveFocus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(points[1]).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    expect(points[0]).toHaveFocus();
 
     await userEvent.click(screen.getByText("Show the data as a table"));
     const table = screen.getByRole("table", {

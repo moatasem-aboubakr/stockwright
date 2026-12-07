@@ -9,11 +9,13 @@
  *
  * Interactive charts (focusable marks, see ChartPoint) set `interactive`: the SVG becomes a labelled
  * group instead of an image, because an image's children are presentational and must not take focus.
+ * The group is described by a visually hidden keyboard hint (one tab stop, arrow keys between points).
  * `overlay` renders HTML (a ChartTooltip) above the SVG, positioned in canvas pixels.
  */
 import { useId, type ReactNode } from "react";
 
 import { cx } from "../lib/cx";
+import { KEYBOARD_HINT } from "./roving";
 import { useElementWidth } from "./useElementWidth";
 
 export interface Margin {
@@ -56,6 +58,7 @@ export function ChartFrame({
   tableLabel = "Show the data as a table",
   className,
   interactive = false,
+  keyboardHint = KEYBOARD_HINT,
   overlay,
   children,
 }: {
@@ -76,6 +79,8 @@ export function ChartFrame({
   className?: string;
   /** The SVG contains focusable marks: label it as a group rather than an image. */
   interactive?: boolean;
+  /** For interactive charts: how to move between points, read as the group's description. */
+  keyboardHint?: string;
   /** HTML drawn over the canvas (tooltips); coordinates are canvas pixels, margins included. */
   overlay?: (dimensions: ChartDimensions) => ReactNode;
   children: (dimensions: ChartDimensions) => ReactNode;
@@ -83,6 +88,7 @@ export function ChartFrame({
   const id = useId();
   const titleId = `chart${id}-title`;
   const descId = `chart${id}-desc`;
+  const hintId = `chart${id}-keys`;
   const [ref, measured] = useElementWidth<HTMLDivElement>(initialWidth);
   const dims = chartDimensions(Math.max(minWidth, measured), height, margin);
 
@@ -97,6 +103,7 @@ export function ChartFrame({
         <svg
           role={interactive ? "group" : "img"}
           aria-labelledby={`${titleId} ${descId}`}
+          aria-describedby={interactive ? hintId : undefined}
           width={dims.width}
           height={dims.height}
           viewBox={`0 0 ${dims.width} ${dims.height}`}
@@ -107,6 +114,11 @@ export function ChartFrame({
           <g transform={`translate(${margin.left},${margin.top})`}>{children(dims)}</g>
         </svg>
         {overlay?.(dims)}
+        {interactive && (
+          <p id={hintId} className="sw-visually-hidden">
+            {keyboardHint}
+          </p>
+        )}
       </div>
       {table && (
         <details className="sw-chart__table">

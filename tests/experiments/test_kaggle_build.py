@@ -134,7 +134,8 @@ def test_the_build_holds_no_secret_or_local_path(built: Path, tmp_path: Path) ->
     assert kaggle_build.scan_for_secrets(built) == []
     planted = tmp_path / "leak"
     planted.mkdir()
-    (planted / "a.json").write_text('{"username": "someone", "key": "0123456789abcdef0123456789abcdef"}')
+    planted_key = "0123456789abcdef0123456789abcdef"  # gitleaks:allow - synthetic planted credential
+    (planted / "a.json").write_text(json.dumps({"username": "someone", "key": planted_key}))
     (planted / "b.py").write_text("path = '/Users/someone/project'\n")
     (planted / "kaggle.json").write_text("{}")
     findings = kaggle_build.scan_for_secrets(planted)

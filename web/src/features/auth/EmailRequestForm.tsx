@@ -4,6 +4,7 @@ import { api, unwrap } from "../../api/client";
 import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { useFormErrors } from "../../lib/forms";
 
@@ -20,7 +21,8 @@ export function EmailRequestForm({
   submitLabel: string;
   onSent?: () => void;
 }) {
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<"email">();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
+    useFormErrors<"email">();
   const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
@@ -52,6 +54,7 @@ export function EmailRequestForm({
   }
   return (
     <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+      <ErrorSummary items={summary} />
       <TextField
         label="E-mail address"
         type="email"

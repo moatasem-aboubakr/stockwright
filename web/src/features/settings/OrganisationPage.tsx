@@ -9,6 +9,7 @@ import { ROLE_LABELS } from "../../auth/roles";
 import { Button } from "../../components/Button";
 import { DateTime } from "../../components/DateTime";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { DescriptionList, Panel } from "../../components/Page";
 import { ErrorState, LoadingState } from "../../components/Status";
@@ -55,7 +56,7 @@ function RenamePanel({ currentName }: { currentName: string }) {
   const auth = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError, clearErrors } =
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors } =
     useFormErrors<"name">();
   const [name, setName] = useState(currentName);
   const rename = useMutation({
@@ -92,6 +93,7 @@ function RenamePanel({ currentName }: { currentName: string }) {
       description="The identifier stays the same, so links and integrations keep working."
     >
       <form ref={formRef} className="sw-stack sw-form-narrow" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <TextField
           label="Organisation name"
           name="organization"

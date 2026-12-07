@@ -14,6 +14,7 @@ import { CopyField } from "../../components/CopyField";
 import { DateTime } from "../../components/DateTime";
 import { Dialog } from "../../components/Dialog";
 import { Checkbox, Fieldset, TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { DataTable, type Column } from "../../components/Table";
 import { useToast } from "../../components/ToastContext";
@@ -210,7 +211,7 @@ function NewKeyForm({
 }) {
   const { org } = useOrg();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } = useFormErrors<
     "name" | "scopes"
   >();
   const [name, setName] = useState("");
@@ -265,6 +266,7 @@ function NewKeyForm({
       }
     >
       <form id="create-api-key" ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <TextField
           label="Name"
           description="For your reference, e.g. “Nightly POS export”."

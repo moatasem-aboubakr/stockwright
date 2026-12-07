@@ -11,6 +11,7 @@ import type {
   CatalogSku,
   FanChartData,
   GateDecision,
+  GatePreviewResult,
   LatestForecast,
   ModelView,
   MonitoringView,
@@ -180,9 +181,12 @@ export function backtestSummary(overrides: Partial<BacktestSummary> = {}): Backt
       panel_start: "2024-12-09",
       panel_end: "2026-11-30",
       weeks: 104,
-      origins: ["2026-06-01", "2026-06-08", "2026-06-15", "2026-06-22"],
+      origins: ["2026-05-18", "2026-05-25", "2026-06-01", "2026-06-08", "2026-06-15", "2026-06-22"],
       scored_origins: ["2026-06-15", "2026-06-22"],
       horizon: 8,
+      selection_origins: ["2026-06-01", "2026-06-08"],
+      evaluation_origins: ["2026-06-15", "2026-06-22"],
+      selection_cutoff: "2026-06-15",
     },
     headline: {
       best_model: "moving_average",
@@ -212,6 +216,7 @@ export function backtestSummary(overrides: Partial<BacktestSummary> = {}): Backt
         n_skus: 42,
         fit_seconds: 1.2,
         predict_seconds: 0.3,
+        selection_sql: 0.58,
       },
       {
         model: "seasonal_naive",
@@ -511,6 +516,30 @@ export function gateDecision(overrides: Partial<GateDecision> = {}): GateDecisio
   };
 }
 
+/** What the gate would decide for the candidate against the champion (GET .../gate-preview). */
+export function gatePreview(
+  outcome: GatePreviewResult["outcome"] = "promote",
+  overrides: Partial<GatePreviewResult> = {},
+): GatePreviewResult {
+  const tested = outcome !== "insufficient_data";
+  return {
+    model_id: MODEL_CANDIDATE,
+    champion_id: MODEL_CHAMPION,
+    reference: "champion",
+    look: 1,
+    statistic: tested ? 0.05 : null,
+    p_value: outcome === "promote" ? 0.004 : outcome === "keep" ? 0.2 : null,
+    alpha_k: 0.025,
+    ci_low: tested ? 0.01 : null,
+    ci_high: tested ? 0.09 : null,
+    n_origins: tested ? 12 : 0,
+    outcome,
+    would_promote: outcome === "promote",
+    recorded: false,
+    ...overrides,
+  };
+}
+
 export function monitoringView(overrides: Partial<MonitoringView> = {}): MonitoringView {
   const weeks = ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"];
   return {
@@ -569,6 +598,8 @@ export function monitoringView(overrides: Partial<MonitoringView> = {}): Monitor
         created_at: "2026-11-24T06:00:00Z",
         action: "model.rolled_back",
         target_id: MODEL_CHAMPION,
+        model_version_id: MODEL_CHAMPION,
+        reason: "coverage_breach",
         details: { reason: "coverage_breach" },
       },
     ],

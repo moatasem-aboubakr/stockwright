@@ -1,13 +1,17 @@
 /**
- * A data point that keyboard and pointer users can inspect. It is focusable (Tab moves through points in
- * document order), names itself with `label` (read by screen readers on focus), shows a focus ring, and
- * reports focus/hover so the chart can show a tooltip. Use inside a ChartFrame with `interactive`.
+ * A data point that keyboard and pointer users can inspect. It is focusable, names itself with `label`
+ * (read by screen readers on focus), shows a focus ring, and reports focus/hover so the chart can show a
+ * tooltip. Use inside a ChartFrame with `interactive`.
+ *
+ * Keyboard: points use a roving tabindex (see roving.ts). Only the point with `tabStop` is in the tab
+ * order; the arrow keys, Home and End move between points of the chart, and `series` groups them.
  *
  * The marker shape is a secondary encoding next to colour (circle, square, triangle), so series never
  * differ by colour alone.
  */
 import { cx } from "../lib/cx";
 import type { LegendMark } from "./Legend";
+import { handleChartPointKey } from "./roving";
 
 export type PointShape = "circle" | "square" | "triangle";
 
@@ -34,8 +38,11 @@ export function ChartPoint({
   radius = 4.5,
   active = false,
   focusable = true,
+  tabStop = true,
+  series = "",
   onActivate,
   onDeactivate,
+  onFocus,
   className,
 }: {
   x: number;
@@ -47,13 +54,23 @@ export function ChartPoint({
   radius?: number;
   active?: boolean;
   focusable?: boolean;
+  /** Whether this point is the chart's one tab stop (the others are reached with the arrow keys). */
+  tabStop?: boolean;
+  /** Points of one series share a key; Up/Down switch series, Left/Right stay within one. */
+  series?: string;
+  /** Hover or focus: show this point's tooltip. */
   onActivate?: () => void;
   onDeactivate?: () => void;
+  /** Keyboard focus arrived (make this point the chart's tab stop). */
+  onFocus?: () => void;
   className?: string;
 }) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const handlers = {
-    onFocus: () => onActivate?.(),
+    onFocus: () => {
+      onActivate?.();
+      onFocus?.();
+    },
     onBlur: () => onDeactivate?.(),
     onPointerEnter: () => onActivate?.(),
     onPointerLeave: () => onDeactivate?.(),
@@ -63,7 +80,16 @@ export function ChartPoint({
       className={cx("sw-chart-point", active && "sw-chart-point--active", className)}
       transform={`translate(${x},${y})`}
       {...(focusable
-        ? { tabIndex: 0, role: "img", "aria-label": label, ...handlers }
+        ? {
+            tabIndex: tabStop ? 0 : -1,
+            role: "img",
+            "aria-label": label,
+            "data-chart-point": "",
+            "data-series": series,
+            "data-x": x,
+            onKeyDown: handleChartPointKey,
+            ...handlers,
+          }
         : { "aria-hidden": true, ...handlers })}
     >
       {/* A transparent target larger than the mark (WCAG 2.5.8 target size for pointer users). */}

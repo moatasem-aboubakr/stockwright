@@ -4,13 +4,14 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type SubmitEvent } from "react";
-import { Link, useParams } from "react-router";
+import { Link } from "react-router";
 
 import { api, unwrap } from "../../api/client";
 import { productPath } from "../../app/routes";
 import { useOrg } from "../../auth/OrgContext";
 import { Button } from "../../components/Button";
 import { Checkbox, TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { Icon } from "../../components/Icon";
 import { DescriptionList, Panel } from "../../components/Page";
@@ -21,7 +22,7 @@ import { useToast } from "../../components/ToastContext";
 import { formatCurrency, formatInteger, formatNumber } from "../../lib/format";
 import { useFormErrors } from "../../lib/forms";
 import { formatWeek } from "../../charts";
-import { ClassBadge, ProductHeader, RoleHint, decodeSkuParam } from "../product/common";
+import { ClassBadge, ProductHeader, RoleHint, useSkuParam } from "../product/common";
 import { formatUnits } from "../product/format";
 import { productKeys } from "../product/keys";
 import { QUALITY_FLAGS, classInfo, flagLabel } from "../product/labels";
@@ -31,8 +32,7 @@ import { WeeklyHistoryChart } from "./charts/WeeklyHistoryChart";
 import { SECTION, useCatalogSku, useSupplySettings } from "./shared";
 
 export function SkuPage() {
-  const params = useParams();
-  const sku = decodeSkuParam(params.sku);
+  const sku = useSkuParam();
   const { org } = useOrg();
   const detail = useCatalogSku(sku);
   const supply = useSupplySettings();
@@ -151,7 +151,7 @@ function StockPanel({ item }: { item: CatalogSku }) {
                 id: "as_of",
                 header: "Counted on",
                 rowHeader: true,
-                cell: (p) => formatWeek(p.as_of),
+                cell: (p) => <time dateTime={p.as_of}>{formatWeek(p.as_of)}</time>,
               },
               {
                 id: "on_hand",
@@ -259,7 +259,7 @@ function ProductForm({ item, currency }: { item: CatalogSku; currency: string | 
   const { org } = useOrg();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } =
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
     useFormErrors<ProductField>();
   const [text, setText] = useState<Record<ProductField, string>>({
     description: item.description ?? "",
@@ -336,6 +336,7 @@ function ProductForm({ item, currency }: { item: CatalogSku; currency: string | 
         noValidate
         aria-label="Product settings"
       >
+        <ErrorSummary items={summary} />
         <TextField label="Description" optional maxLength={500} {...field("description")} />
         <div className="sw-form-row">
           <TextField

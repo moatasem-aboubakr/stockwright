@@ -25,6 +25,7 @@ import {
   paddedDomain,
   quantileAt,
   tickCount,
+  useRovingPoints,
   weekAxisFormatter,
   weekDate,
   weekTicks,
@@ -131,6 +132,7 @@ export function FanChart({
 }) {
   const [active, setActive] = useState<number | null>(null);
   const rows = fanRows(forecast, levels, actuals);
+  const roving = useRovingPoints(rows.flatMap((r, index) => (r.median === null ? [] : [index])));
   const shownLevels = [...new Set(rows.flatMap((r) => r.bands.map((b) => b.level)))].sort(
     (a, b) => b - a,
   );
@@ -330,6 +332,8 @@ export function FanChart({
                   radius={3.5}
                   active={active === index}
                   label={fanPointLabel(row)}
+                  tabStop={roving.isTabStop(index)}
+                  onFocus={() => roving.onPointFocus(index)}
                   onActivate={() => setActive(index)}
                   onDeactivate={() => setActive((current) => (current === index ? null : current))}
                 />

@@ -4,14 +4,15 @@
  * of gate decisions.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
 
 import { api, unwrap } from "../../api/client";
+import { isApiError, userMessage } from "../../api/errors";
 import { productPath } from "../../app/routes";
 import { useOrg } from "../../auth/OrgContext";
 import { Alert } from "../../components/Alert";
-import { Badge } from "../../components/Badge";
+import { Badge, type BadgeTone } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DateTime } from "../../components/DateTime";
@@ -19,16 +20,17 @@ import { Dialog } from "../../components/Dialog";
 import { FormError } from "../../components/FormError";
 import { DescriptionList, Panel } from "../../components/Page";
 import { Stat, StatGrid } from "../../components/Stat";
-import { EmptyState } from "../../components/Status";
+import { EmptyState, ErrorState, LoadingState } from "../../components/Status";
 import { DataTable, type Column } from "../../components/Table";
 import { useToast } from "../../components/ToastContext";
 import { formatNumber, formatPercent } from "../../lib/format";
+import { originCount } from "../product/format";
 import { ProductHeader, RoleHint, useMemberNames } from "../product/common";
 import { productKeys } from "../product/keys";
 import { GATE_OUTCOME, MODEL_STAGE, familyLabel, shortId } from "../product/labels";
-import type { GateDecision, ModelView, PromotionResult } from "../product/types";
+import type { GateDecision, GatePreviewResult, ModelView, PromotionResult } from "../product/types";
 import { gatePreview, modelMetrics } from "./gate";
-import { ModelsNav, SECTION } from "./shared";
+import { ModelsNav, SECTION, invalidateModelQueries } from "./shared";
 
 const LIST_LIMIT = 200;
 
@@ -175,7 +177,7 @@ function ChampionPanel({
               params: { path: { org_id: org.id, model_id: champion.id } },
             }),
           );
-          await queryClient.invalidateQueries({ queryKey: productKeys.models(org.id) });
+          await invalidateModelQueries(queryClient, org.id);
           toast.show({
             tone: "success",
             title: "Champion rolled back",
@@ -334,6 +336,23 @@ function VersionsPanel({
   );
 }
 
+/** The fields a recorded gate decision and a preview share. */
+type GateFigures = Pick<
+  GateDecision,
+  "outcome" | "p_value" | "alpha_k" | "look" | "statistic" | "ci_low" | "ci_high"
+>;
+
+const PREVIEW_OUTCOME: Record<GatePreviewResult["outcome"], { label: string; tone: BadgeTone }> = {
+  promote: { label: "Would promote", tone: "success" },
+  keep: { label: "Would keep the champion", tone: "warning" },
+  insufficient_data: { label: "Not enough data to test", tone: "neutral" },
+};
+
+/**
+ * Promotion in two steps: the dialog first asks the server what the gate would decide now (GET
+ * gate-preview: the same test on the same held-out origins, nothing recorded), and only then offers to
+ * record the decision. The recorded decision re-runs the test under the organisation lock.
+ */
 export function PromoteDialog({
   candidate,
   models,
@@ -347,9 +366,22 @@ export function PromoteDialog({
 }) {
   const { org } = useOrg();
   const queryClient = useQueryClient();
-  const preview = gatePreview(candidate, models, decisions);
+  const local = gatePreview(candidate, models, decisions);
   const metrics = modelMetrics(candidate);
   const [result, setResult] = useState<PromotionResult | null>(null);
+  const previewTitleId = `gate-preview${useId()}`;
+  const preview = useQuery({
+    queryKey: productKeys.gatePreview(org.id, candidate.id),
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org_id}/models/{model_id}/gate-preview", {
+          params: { path: { org_id: org.id, model_id: candidate.id } },
+        }),
+      ),
+    enabled: local.promotable,
+    staleTime: 0,
+    gcTime: 0,
+  });
   const promote = useMutation({
     mutationFn: () =>
       unwrap(
@@ -359,7 +391,7 @@ export function PromoteDialog({
       ),
     onSuccess: async (outcome) => {
       setResult(outcome);
-      await queryClient.invalidateQueries({ queryKey: productKeys.models(org.id) });
+      await invalidateModelQueries(queryClient, org.id);
     },
   });
 
@@ -386,10 +418,25 @@ export function PromoteDialog({
     );
   }
 
+  // The latest answer wins: when a refetch (window focus, retry) fails, an earlier preview is stale and
+  // is not shown next to a refusal or an error.
+  const previewData = preview.isError ? undefined : preview.data;
+  const reference = previewData?.reference ?? local.reference;
   const against =
-    preview.reference === "champion" && preview.champion
-      ? `the current champion, ${modelName(preview.champion)}`
+    reference === "champion" && local.champion
+      ? `the current champion, ${modelName(local.champion)}`
       : `the ${familyLabel(metrics.benchmark ?? "seasonal_naive").toLowerCase()} benchmark (there is no champion yet)`;
+  // A refusal of the preview (stale evidence, already decided) applies to promotion just the same.
+  const refused = isApiError(preview.error) && preview.error.kind === "conflict";
+  const previewFailed = preview.isError && !refused;
+  const outcome = previewData?.outcome;
+  const canConfirm =
+    local.promotable && !refused && outcome !== "insufficient_data" && !preview.isPending;
+  const confirmLabel = previewFailed
+    ? "Run gate and promote if it passes"
+    : outcome === "keep"
+      ? "Record the decision"
+      : "Promote to champion";
 
   return (
     <Dialog
@@ -397,19 +444,19 @@ export function PromoteDialog({
       onClose={onClose}
       dismissible={!promote.isPending}
       size="lg"
-      title={`Run the promotion gate for ${modelName(candidate)}?`}
+      title={`Promote ${modelName(candidate)}?`}
       footer={
         <>
           <Button onClick={onClose} disabled={promote.isPending}>
             Cancel
           </Button>
           <Button
-            variant="primary"
+            variant={outcome === "keep" ? "danger" : "primary"}
             onClick={() => promote.mutate()}
-            loading={promote.isPending}
-            disabled={!preview.promotable}
+            loading={promote.isPending || (local.promotable && preview.isPending)}
+            disabled={!canConfirm && !(local.promotable && preview.isPending)}
           >
-            Run gate and promote if it passes
+            {confirmLabel}
           </Button>
         </>
       }
@@ -422,7 +469,7 @@ export function PromoteDialog({
               term: "Evidence",
               detail: (
                 <>
-                  Per-week forecast errors from the same backtest
+                  Per-week forecast errors from the held-out origins of its backtest
                   {metrics.backtestId && (
                     <>
                       {" "}
@@ -436,39 +483,77 @@ export function PromoteDialog({
             },
             {
               term: "Test",
-              detail: `A one-sided studentised block bootstrap on the mean per-week loss difference. Look ${preview.look} against this ${
-                preview.reference === "champion" ? "champion" : "benchmark"
-              }${preview.alphaK !== null ? `: it promotes only if p < ${formatNumber(preview.alphaK, { digits: 4 })}` : ""}.`,
+              detail: `A one-sided studentised block bootstrap on the mean per-week loss difference, look ${
+                previewData?.look ?? local.look
+              } against this ${reference === "champion" ? "champion" : "benchmark"}.`,
             },
           ]}
         />
-        <p className="sw-muted sw-text-sm">
-          The threshold halves with every look against the same champion, so repeated attempts can't
-          wear the gate down.
-          {preview.alpha === null ? " The exact threshold is shown with the result." : ""}
-        </p>
-        {preview.stale && (
+        {local.stale && (
           <Alert tone="warning" title="This evidence is out of date">
             This candidate was backtested against a different champion. Run a new backtest so it is
             compared with the current one.
           </Alert>
         )}
-        {preview.alreadyDecided && (
+        {local.alreadyDecided && (
           <Alert tone="info" title="Already decided">
             The gate already tested this candidate against the current champion on{" "}
-            <DateTime value={preview.alreadyDecided.created_at} mode="date" />:{" "}
-            {GATE_OUTCOME[preview.alreadyDecided.outcome].label.toLowerCase()}.
+            <DateTime value={local.alreadyDecided.created_at} mode="date" />:{" "}
+            {GATE_OUTCOME[local.alreadyDecided.outcome].label.toLowerCase()}.
           </Alert>
         )}
-        {preview.promotable && (
+        {local.promotable && (
+          <section className="sw-stack" aria-labelledby={previewTitleId}>
+            <h3 id={previewTitleId}>What the gate would decide now</h3>
+            {previewData ? (
+              <div className="sw-stack" role="status">
+                <GateResult decision={previewData} mode="preview" />
+                <p className="sw-muted sw-text-sm">
+                  Tested on {originCount(previewData.n_origins, "held-out ")} from the candidate's
+                  backtest. This preview records nothing and uses none of the gate's attempts;
+                  promoting runs the same test on the same data and records the decision with your
+                  name.
+                </p>
+              </div>
+            ) : refused ? (
+              <Alert tone="warning" title="This candidate can't be promoted">
+                {userMessage(preview.error)}
+              </Alert>
+            ) : previewFailed ? (
+              <ErrorState
+                error={preview.error}
+                title="The preview couldn't be loaded"
+                onRetry={() => void preview.refetch()}
+              />
+            ) : (
+              <LoadingState label="Running the gate without recording it…" lines={2} />
+            )}
+          </section>
+        )}
+        <p className="sw-muted sw-text-sm">
+          The threshold halves with every recorded decision against the same champion, so repeated
+          attempts can't wear the gate down.
+        </p>
+        {local.promotable && outcome === "promote" && (
           <Alert tone="info">
-            If the test passes, {familyLabel(candidate.family)} becomes champion straight away and
-            drives the next forecast;
-            {preview.champion
+            {familyLabel(candidate.family)} becomes champion straight away and drives the next
+            forecast;
+            {local.champion
               ? " the current champion is archived and can be restored with Roll back."
               : ""}{" "}
-            If it fails, this candidate is marked rejected. Either way the decision is recorded with
-            your name.
+            The decision is recorded with your name.
+          </Alert>
+        )}
+        {local.promotable && outcome === "keep" && (
+          <Alert tone="warning" title="The gate would keep the current champion">
+            Recording this decision rejects the candidate for good and makes the next attempt
+            against this champion stricter. Close this dialog to leave the candidate as it is.
+          </Alert>
+        )}
+        {local.promotable && previewFailed && (
+          <Alert tone="info">
+            You can still run the gate: it promotes {familyLabel(candidate.family)} only if the test
+            passes, and the decision is recorded either way.
           </Alert>
         )}
         <FormError error={promote.error} />
@@ -477,8 +562,16 @@ export function PromoteDialog({
   );
 }
 
-export function GateResult({ decision }: { decision: GateDecision }) {
-  const outcome = GATE_OUTCOME[decision.outcome];
+export function GateResult({
+  decision,
+  mode = "decided",
+}: {
+  decision: GateFigures;
+  /** A preview speaks in the conditional; a recorded decision in the past tense. */
+  mode?: "decided" | "preview";
+}) {
+  const outcome =
+    mode === "preview" ? PREVIEW_OUTCOME[decision.outcome] : GATE_OUTCOME[decision.outcome];
   const below = decision.p_value !== null && decision.p_value < decision.alpha_k;
   return (
     <>
@@ -509,15 +602,22 @@ export function GateResult({ decision }: { decision: GateDecision }) {
       />
       {decision.outcome === "insufficient_data" && (
         <p>
-          There were too few scored weeks to test. Run a backtest once more history has arrived.
+          There {mode === "preview" ? "are" : "were"} too few scored weeks to test. Run a backtest
+          once more history has arrived.
         </p>
       )}
-      {decision.outcome === "keep" && (
-        <p>
-          The challenger's advantage could be chance at this threshold, so the champion stays. The
-          candidate is now rejected.
-        </p>
-      )}
+      {decision.outcome === "keep" &&
+        (mode === "preview" ? (
+          <p>
+            The challenger's advantage could be chance at this threshold, so the gate would keep the
+            champion.
+          </p>
+        ) : (
+          <p>
+            The challenger's advantage could be chance at this threshold, so the champion stays. The
+            candidate is now rejected.
+          </p>
+        ))}
     </>
   );
 }

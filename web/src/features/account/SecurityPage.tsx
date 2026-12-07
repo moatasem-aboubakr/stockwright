@@ -12,6 +12,7 @@ import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DateTime } from "../../components/DateTime";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { PageHeader, Panel, usePageTitle } from "../../components/Page";
 import { PasswordField } from "../../components/PasswordField";
@@ -43,7 +44,7 @@ type PasswordInput = "current_password" | "new_password" | "confirm";
 function PasswordPanel() {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError, clearErrors } =
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors } =
     useFormErrors<PasswordInput>();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -92,6 +93,7 @@ function PasswordPanel() {
   return (
     <Panel title="Password" description="Changing it signs you out everywhere else.">
       <form ref={formRef} className="sw-stack sw-form-narrow" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <PasswordField
           label="Current password"
           autoComplete="current-password"

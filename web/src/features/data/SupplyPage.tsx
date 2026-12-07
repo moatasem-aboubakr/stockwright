@@ -12,6 +12,7 @@ import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
 import { DateTime } from "../../components/DateTime";
 import { Fieldset, TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { DescriptionList, Panel } from "../../components/Page";
 import { ErrorState, LoadingState } from "../../components/Status";
@@ -181,7 +182,7 @@ function SupplyForm({ settings }: { settings: SupplySettings }) {
   const { org } = useOrg();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } =
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
     useFormErrors<SupplyField>();
   const [text, setText] = useState(() => initialText(settings));
 
@@ -228,6 +229,7 @@ function SupplyForm({ settings }: { settings: SupplySettings }) {
       noValidate
       aria-label="Supply settings"
     >
+      <ErrorSummary items={summary} />
       <Panel
         title="How you order today"
         description="Your current rule of thumb. Every backtest replays it next to Stockwright's policy on your own history."

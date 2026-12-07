@@ -118,7 +118,7 @@ function AuditTable() {
       />
       {data && (cursors.length > 1 || data.next_before !== null) && (
         <Pagination
-          label="Audit log pages"
+          label="Audit log pagination"
           hasPrevious={page > 0}
           hasNext={data.next_before !== null}
           pending={entries.isFetching}

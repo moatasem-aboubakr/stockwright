@@ -15,11 +15,13 @@ import {
   ChartFrame,
   ChartPoint,
   ChartTooltip,
+  KEYBOARD_HINT_SERIES,
   Legend,
   TooltipRows,
   formatPercentTick,
   paddedDomain,
   tickCount,
+  useRovingPoints,
 } from "../../../charts";
 import { formatPercent } from "../../../lib/format";
 import { formatUnits } from "../../product/format";
@@ -101,6 +103,7 @@ export function describeFrontier(points: readonly PlotPoint[]): string {
 export function FrontierChart({ decision }: { decision: DecisionSummary }) {
   const points = frontierPoints(decision);
   const [active, setActive] = useState<number | null>(null);
+  const roving = useRovingPoints(points.map((_, index) => index));
 
   const scales = (innerWidth: number, innerHeight: number) => ({
     x: scaleLinear(
@@ -126,6 +129,7 @@ export function FrontierChart({ decision }: { decision: DecisionSummary }) {
       summary={`Fill rate (up) against average units on hand per SKU (across), simulated over the last ${decision.weeks} weeks for ${decision.skus} SKUs. Each point is one setting.`}
       height={320}
       interactive
+      keyboardHint={KEYBOARD_HINT_SERIES}
       margin={{ top: 24, right: 24, bottom: 40, left: 56 }}
       legend={
         <Legend
@@ -229,6 +233,9 @@ export function FrontierChart({ decision }: { decision: DecisionSummary }) {
                 radius={point.current ? 6 : 4.5}
                 active={active === index}
                 label={pointLabel(point)}
+                series={point.series}
+                tabStop={roving.isTabStop(index)}
+                onFocus={() => roving.onPointFocus(index)}
                 onActivate={() => setActive(index)}
                 onDeactivate={() => setActive((current) => (current === index ? null : current))}
               />

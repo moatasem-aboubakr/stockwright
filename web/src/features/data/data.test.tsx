@@ -15,6 +15,8 @@ import {
   supply,
   upload,
 } from "../product/testing";
+import { productPath } from "../../app/routes";
+import { skuFromPathname } from "../product/common";
 import { productChanges } from "./SkuPage";
 import { ruleSentence, supplyBody } from "./SupplyPage";
 import { reasonRows } from "./UploadReport";
@@ -376,6 +378,80 @@ describe("SKU page", () => {
     expect(
       await within(form).findByText("Input should be less than or equal to 3."),
     ).toBeInTheDocument();
+  });
+
+  // Reserved and unusual characters a merchant's SKUs really contain, plus a SKU that literally holds an
+  // escape sequence ("A%2FB"), which must not be confused with the SKU "A/B".
+  const AWKWARD_SKUS = [
+    "BOX/12 PACK",
+    "A%2FB",
+    "A/B",
+    "50% OFF",
+    "100%25",
+    "C#1",
+    "WHAT?NOW",
+    "  SPACED  OUT ",
+    "CAFÉ-☕-ÜBER",
+    "a+b&c=d;e",
+  ];
+
+  it.each(AWKWARD_SKUS)(
+    "opens the product page of SKU %j and asks the API for exactly it",
+    async (sku) => {
+      const server = signedIn("viewer", {
+        "GET /api/v1/orgs/:org/catalog/:sku": (_r, p) => json(200, catalogSku({ sku: p.sku! })),
+        "GET /api/v1/orgs/:org/settings/supply": () => json(200, supply()),
+      });
+      const { router } = renderApp(productPath(ORG_A, "data", "catalog", sku));
+      expect((await screen.findByRole("heading", { level: 1 })).textContent).toContain(sku);
+      expect(router.state.location.pathname).toBe(
+        `/orgs/${ORG_A}/data/catalog/${encodeURIComponent(sku)}`,
+      );
+      const call = server.calls("GET /api/v1/orgs/:org/catalog/:sku")[0];
+      expect(call?.path).toBe(`/api/v1/orgs/${ORG_A}/catalog/${encodeURIComponent(sku)}`);
+      expect(decodeURIComponent(call?.path.split("/").at(-1) ?? "")).toBe(sku);
+    },
+  );
+
+  it("follows catalogue links to the right product, round trip through the router", async () => {
+    // The list holds "A%2FB" but not "A/B": the product page must never ask for "A/B".
+    const skus = ["A%2FB", "C#1 ?"];
+    const server = signedIn("viewer", {
+      "GET /api/v1/orgs/:org/catalog": () =>
+        json(
+          200,
+          page(
+            skus.map((sku) => catalogItem({ sku })),
+            skus.length,
+            0,
+            25,
+          ),
+        ),
+      "GET /api/v1/orgs/:org/catalog/:sku": (_r, p) => json(200, catalogSku({ sku: p.sku! })),
+      "GET /api/v1/orgs/:org/settings/supply": () => json(200, supply()),
+    });
+    const { router } = renderApp(`/orgs/${ORG_A}/data/catalog`);
+    await userEvent.click(await screen.findByRole("link", { name: "A%2FB" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "A%2FB" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/orgs/${ORG_A}/data/catalog/A%252FB`);
+    const fetched = server
+      .calls("GET /api/v1/orgs/:org/catalog/:sku")
+      .map((r) => decodeURIComponent(r.path.split("/").at(-1) ?? ""));
+    expect(fetched).toContain("A%2FB");
+    expect(fetched).not.toContain("A/B");
+  });
+
+  it("decodes the SKU segment once, and only once", () => {
+    expect(skuFromPathname("/orgs/x/data/catalog/A%252FB")).toBe("A%2FB");
+    expect(skuFromPathname("/orgs/x/data/catalog/A%2FB")).toBe("A/B");
+    expect(skuFromPathname("/orgs/x/data/catalog/50%25%20OFF/")).toBe("50% OFF");
+    expect(skuFromPathname("/orgs/x/data/catalog/C%231%3F")).toBe("C#1?");
+    // A malformed escape typed by hand falls back to what the router matched.
+    expect(skuFromPathname("/orgs/x/data/catalog/100%", "100%")).toBe("100%");
+    for (const sku of AWKWARD_SKUS) {
+      expect(skuFromPathname(productPath("org", "data", "catalog", sku))).toBe(sku);
+      expect(skuFromPathname(productPath("org", "forecasts", "runs", "r", "skus", sku))).toBe(sku);
+    }
   });
 
   it("handles SKUs that contain a slash", async () => {

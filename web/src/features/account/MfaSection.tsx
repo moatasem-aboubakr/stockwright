@@ -9,6 +9,7 @@ import { Button } from "../../components/Button";
 import { CopyField } from "../../components/CopyField";
 import { Dialog } from "../../components/Dialog";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { Panel } from "../../components/Page";
 import { PasswordField } from "../../components/PasswordField";
@@ -57,7 +58,8 @@ export function MfaSection() {
 function SetupDialog({ onClose }: { onClose: () => void }) {
   const me = useMe();
   const auth = useAuth();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<"code">();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
+    useFormErrors<"code">();
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
   const setup = useMutation({
@@ -145,6 +147,7 @@ function SetupDialog({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <form id="mfa-setup" ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+          <ErrorSummary items={summary} />
           <ol className="sw-steps">
             <li>
               <p>Scan this code with your authenticator app.</p>
@@ -183,7 +186,8 @@ function SetupDialog({ onClose }: { onClose: () => void }) {
 
 function RegenerateDialog({ onClose }: { onClose: () => void }) {
   const me = useMe();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<"code">();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
+    useFormErrors<"code">();
   const [code, setCode] = useState("");
   const regenerate = useMutation({
     mutationFn: (value: string) =>
@@ -243,6 +247,7 @@ function RegenerateDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <form id="mfa-regenerate" ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <TextField
           label="Authentication code"
           name="one-time-code"
@@ -263,7 +268,7 @@ function RegenerateDialog({ onClose }: { onClose: () => void }) {
 function DisableDialog({ onClose }: { onClose: () => void }) {
   const auth = useAuth();
   const toast = useToast();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } = useFormErrors<
     "password" | "code"
   >();
   const [password, setPassword] = useState("");
@@ -321,6 +326,7 @@ function DisableDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <form id="mfa-disable" ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <PasswordField
           label="Password"
           autoComplete="current-password"

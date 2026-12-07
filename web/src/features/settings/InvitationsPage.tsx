@@ -12,6 +12,7 @@ import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DateTime } from "../../components/DateTime";
 import { SelectField, TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { Panel } from "../../components/Page";
 import { DataTable, type Column } from "../../components/Table";
@@ -39,9 +40,8 @@ function InviteForm() {
   const { org, role: actorRole } = useOrg();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError, clearErrors } = useFormErrors<
-    "email" | "role"
-  >();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors } =
+    useFormErrors<"email" | "role">();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("analyst");
   const roles = actorRole === "owner" ? ROLES : ROLES.filter((r) => r !== "owner");
@@ -78,6 +78,7 @@ function InviteForm() {
   return (
     <Panel title="Invite someone">
       <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <div className="sw-form-row">
           <TextField
             label="E-mail address"

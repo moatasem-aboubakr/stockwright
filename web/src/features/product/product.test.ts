@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { productPath } from "../../app/routes";
-import { decodeSkuParam, filenameFromDisposition } from "./common";
+import { filenameFromDisposition, skuFromPathname } from "./common";
 import {
   ciRange,
   countsAt,
@@ -137,7 +137,8 @@ describe("paths and downloads", () => {
   it("builds encoded product paths", () => {
     expect(productPath("org", "data")).toBe("/orgs/org/data");
     expect(productPath("org", "data", "catalog", "A/B 1")).toBe("/orgs/org/data/catalog/A%2FB%201");
-    expect(decodeSkuParam("A%2FB 1")).toBe("A/B 1");
+    expect(skuFromPathname(productPath("org", "data", "catalog", "A/B 1"))).toBe("A/B 1");
+    expect(skuFromPathname(productPath("org", "data", "catalog", "A%2FB 1"))).toBe("A%2FB 1");
   });
 
   it("takes a safe file name from Content-Disposition", () => {

@@ -11,6 +11,7 @@ import {
   formatUnits,
   signed,
   verdict,
+  originCount,
 } from "../product/format";
 import { familyLabel, sentence, skipReasonLabel } from "../product/labels";
 import type { BacktestSummary, DecisionSummary } from "../product/types";
@@ -100,11 +101,21 @@ export function buildCaveats(summary: BacktestSummary): Caveat[] {
   const caveats: Caveat[] = [];
   const { data, decision, headline } = summary;
 
-  caveats.push({
-    id: "selection",
-    tone: "info",
-    text: `The best model (${familyLabel(headline.best_model)}) was chosen on the same ${data.scored_origins.length} weeks it is scored on, so its accuracy figures are somewhat optimistic. The promotion gate tests it again before it can drive orders.`,
-  });
+  const windows = originWindows(data);
+  caveats.push(
+    windows.split
+      ? {
+          id: "selection",
+          tone: "info",
+          text: `${familyLabel(headline.best_model)} was selected on ${originCount(windows.selection)} and evaluated on ${originCount(windows.evaluation, "held-out ")}: every accuracy and stock figure in this report comes from the held-out origins, which the choice of model never saw. The promotion gate tests the model on the same held-out origins before it can drive orders.`,
+        }
+      : {
+          // Summaries written before the selection/evaluation split: the choice and the scores share weeks.
+          id: "selection",
+          tone: "info",
+          text: `The best model (${familyLabel(headline.best_model)}) was chosen on the same ${data.scored_origins.length} weeks it is scored on, so its accuracy figures are somewhat optimistic. The promotion gate tests it again before it can drive orders.`,
+        },
+  );
 
   if (decision) {
     caveats.push({
@@ -255,4 +266,34 @@ export function buildCaveats(summary: BacktestSummary): Caveat[] {
   }
 
   return caveats;
+}
+
+export interface OriginWindows {
+  /** Whether the model was chosen on separate origins from the ones it is scored on. */
+  split: boolean;
+  selection: number;
+  evaluation: number;
+  warmup: number;
+}
+
+/**
+ * How the backtest's forecast origins were used: warm-up (calibration only), selection (choosing the
+ * model) and evaluation (held out; every reported figure). Older summaries have no selection window.
+ */
+export function originWindows(data: BacktestSummary["data"]): OriginWindows {
+  const selection = data.selection_origins?.length ?? 0;
+  const evaluation = (data.evaluation_origins ?? []).length || data.scored_origins.length;
+  return {
+    split: selection > 0,
+    selection,
+    evaluation,
+    warmup: Math.max(0, data.origins.length - selection - evaluation),
+  };
+}
+
+/** "Selected on 6 origins, evaluated on 12 held-out origins", or null for a summary without the split. */
+export function selectionStatement(data: BacktestSummary["data"]): string | null {
+  const windows = originWindows(data);
+  if (!windows.split) return null;
+  return `Selected on ${originCount(windows.selection)}, evaluated on ${originCount(windows.evaluation, "held-out ")}`;
 }

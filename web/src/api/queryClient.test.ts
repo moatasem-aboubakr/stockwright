@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { onAuthEvent } from "./authEvents";
+import { onAuthEvent, reportAuthError } from "./authEvents";
 import { ApiError } from "./errors";
 import { createQueryClient, shouldRetry } from "./queryClient";
 
@@ -40,6 +40,22 @@ describe("auth error routing", () => {
     await client
       .query({ queryKey: ["b"], queryFn: () => Promise.reject(e(401, "invalid_credentials")) })
       .catch(() => undefined);
+    stop();
+    expect(listener.mock.calls).toEqual([["unauthenticated"], ["mfa_required"]]);
+  });
+});
+
+describe("reportAuthError", () => {
+  it("announces each auth failure once, however many layers see it", () => {
+    const listener = vi.fn();
+    const stop = onAuthEvent(listener);
+    const expired = e(401, "not_authenticated");
+    expect(reportAuthError(expired)).toBe(true);
+    expect(reportAuthError(expired)).toBe(true);
+    expect(reportAuthError(e(401, "mfa_required"))).toBe(true);
+    expect(reportAuthError(e(401, "invalid_credentials"))).toBe(false);
+    expect(reportAuthError(e(403, "forbidden"))).toBe(false);
+    expect(reportAuthError(new Error("boom"))).toBe(false);
     stop();
     expect(listener.mock.calls).toEqual([["unauthenticated"], ["mfa_required"]]);
   });

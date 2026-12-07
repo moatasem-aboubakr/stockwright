@@ -207,7 +207,7 @@ function ProposalList() {
           empty={status ? "No proposals with this status." : "No proposals yet."}
         />
         <Pagination
-          label="Proposal pages"
+          label="Proposals pagination"
           {...paging.pagination(list.data?.total, list.isPlaceholderData)}
         />
       </div>

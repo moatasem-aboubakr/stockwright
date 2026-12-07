@@ -810,6 +810,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org_id}/models/{model_id}/gate-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gate Preview */
+        get: operations["gate_preview_api_v1_orgs__org_id__models__model_id__gate_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org_id}/models/{model_id}/promote": {
         parameters: {
             query?: never;
@@ -1529,6 +1546,8 @@ export interface components {
         };
         /** DataSummary */
         DataSummary: {
+            /** Evaluation Origins */
+            evaluation_origins?: string[];
             /** Excluded Reasons */
             excluded_reasons: {
                 [key: string]: number;
@@ -1549,6 +1568,10 @@ export interface components {
             panel_start: string;
             /** Scored Origins */
             scored_origins: string[];
+            /** Selection Cutoff */
+            selection_cutoff?: string | null;
+            /** Selection Origins */
+            selection_origins?: string[];
             /** Skus */
             skus: number;
             /** Skus Excluded */
@@ -1625,7 +1648,10 @@ export interface components {
              */
             email: string;
         };
-        /** EventView */
+        /**
+         * EventView
+         * @description A sanitised model event: the full entry (including error text) is in the admin-only audit log.
+         */
         EventView: {
             /** Action */
             action: string;
@@ -1634,10 +1660,23 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** Details */
-            details: {
-                [key: string]: unknown;
+            /**
+             * Details
+             * @description Deprecated: only the whitelisted key 'reason' (same value as the reason field).
+             */
+            details?: {
+                [key: string]: string;
             };
+            /** Model Version Id */
+            model_version_id?: string | null;
+            /** Outcome */
+            outcome?: string | null;
+            /** Previous Champion Id */
+            previous_champion_id?: string | null;
+            /** Reason */
+            reason?: ("manual" | "coverage_breach") | null;
+            /** Restored Model Version Id */
+            restored_model_version_id?: string | null;
             /** Target Id */
             target_id: string | null;
         };
@@ -1670,6 +1709,8 @@ export interface components {
             role: "candidate" | "benchmark" | "champion";
             /** Scaled Crps */
             scaled_crps: number | null;
+            /** Selection Sql */
+            selection_sql?: number | null;
             /** Sql */
             sql: number | null;
             /** Wql */
@@ -1809,7 +1850,51 @@ export interface components {
          * @enum {string}
          */
         GateOutcome: "promote" | "keep" | "insufficient_data";
-        /** Headline */
+        /**
+         * GatePreviewView
+         * @description What the gate would decide if an admin promoted the candidate now; nothing is recorded.
+         */
+        GatePreviewView: {
+            /** Alpha K */
+            alpha_k: number;
+            /** Champion Id */
+            champion_id: string | null;
+            /** Ci High */
+            ci_high: number | null;
+            /** Ci Low */
+            ci_low: number | null;
+            /** Look */
+            look: number;
+            /**
+             * Model Id
+             * Format: uuid
+             */
+            model_id: string;
+            /** N Origins */
+            n_origins: number;
+            outcome: components["schemas"]["GateOutcome"];
+            /** P Value */
+            p_value: number | null;
+            /**
+             * Recorded
+             * @default false
+             * @constant
+             */
+            recorded: false;
+            /**
+             * Reference
+             * @enum {string}
+             */
+            reference: "champion" | "benchmark";
+            /** Statistic */
+            statistic: number | null;
+            /** Would Promote */
+            would_promote: boolean;
+        };
+        /**
+         * Headline
+         * @description Held-out figures of the selected family (evaluation origins only).
+         */
         Headline: {
             /** Benchmark */
             benchmark: string;
@@ -4396,6 +4481,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_ModelView_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gate_preview_api_v1_orgs__org_id__models__model_id__gate_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatePreviewView"];
                 };
             };
             /** @description Validation Error */

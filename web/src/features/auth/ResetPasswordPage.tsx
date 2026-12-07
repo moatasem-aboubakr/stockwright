@@ -6,6 +6,7 @@ import { isApiError } from "../../api/errors";
 import { useAuth } from "../../auth/AuthContext";
 import { Alert } from "../../components/Alert";
 import { Button, ButtonLink } from "../../components/Button";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { usePageTitle } from "../../components/Page";
 import { PasswordField } from "../../components/PasswordField";
@@ -21,7 +22,8 @@ export function ResetPasswordPage() {
   usePageTitle("Choose a new password");
   const { forget } = useAuth();
   const [token] = useState(() => readFragmentToken());
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<Field>();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
+    useFormErrors<Field>();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [pending, setPending] = useState(false);
@@ -81,6 +83,7 @@ export function ResetPasswordPage() {
   } else {
     content = (
       <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <PasswordField
           label="New password"
           name="new-password"

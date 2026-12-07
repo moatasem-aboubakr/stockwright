@@ -8,6 +8,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { Alert } from "../../components/Alert";
 import { Button, ButtonLink } from "../../components/Button";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { usePageTitle } from "../../components/Page";
 import { LoadingState } from "../../components/Status";
@@ -44,7 +45,7 @@ export function MfaChallengePage() {
 function MfaForm({ next }: { next: string }) {
   const auth = useAuth();
   const navigate = useNavigate();
-  const { formRef, fieldErrors, formError, showErrors, showApiError, clearErrors } =
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError, clearErrors } =
     useFormErrors<"code">();
   const [mode, setMode] = useState<Mode>("code");
   const [code, setCode] = useState("");
@@ -97,6 +98,7 @@ function MfaForm({ next }: { next: string }) {
 
   return (
     <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+      <ErrorSummary items={summary} />
       <p className="sw-muted">
         {mode === "code"
           ? "Open your authenticator app and enter the current code for Stockwright."

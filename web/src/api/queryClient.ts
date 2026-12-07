@@ -1,6 +1,6 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 
-import { emitAuthEvent } from "./authEvents";
+import { reportAuthError } from "./authEvents";
 import { ApiError } from "./errors";
 
 const MAX_RETRIES = 2;
@@ -13,9 +13,7 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
 }
 
 function routeAuthErrors(error: unknown): void {
-  if (!(error instanceof ApiError)) return;
-  if (error.kind === "unauthenticated") emitAuthEvent("unauthenticated");
-  else if (error.kind === "mfa_required") emitAuthEvent("mfa_required");
+  reportAuthError(error);
 }
 
 export function createQueryClient(): QueryClient {

@@ -1,9 +1,10 @@
-import { screen, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { ORG_A } from "../../test/fixtures";
-import { json } from "../../test/mockApi";
+import { apiError, json } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
 import {
   BACKTEST_ID,
@@ -12,6 +13,7 @@ import {
   MODEL_OLD,
   PROPOSAL_ID,
   gateDecision,
+  gatePreview as gatePreviewView,
   job,
   model,
   monitoringView,
@@ -21,6 +23,7 @@ import {
 import { coverageLabel, describeCoverage } from "./charts/CoverageChart";
 import { gatePreview, inferAlpha, modelMetrics } from "./gate";
 import { cycleOutcome } from "./MonitoringPage";
+import { productKeys } from "../product/keys";
 
 const champion = model({
   id: MODEL_CHAMPION,
@@ -141,10 +144,15 @@ describe("monitoring text", () => {
   });
 });
 
-function registryRoutes(promoteOutcome: "promote" | "keep" = "promote") {
+function registryRoutes(
+  promoteOutcome: "promote" | "keep" = "promote",
+  previewOutcome: "promote" | "keep" | "insufficient_data" = promoteOutcome,
+) {
   return {
     "GET /api/v1/orgs/:org/models": () => json(200, page([candidate, champion, archived])),
     "GET /api/v1/orgs/:org/gate-decisions": () => json(200, page([gateDecision()])),
+    "GET /api/v1/orgs/:org/models/:id/gate-preview": () =>
+      json(200, gatePreviewView(previewOutcome)),
     "POST /api/v1/orgs/:org/models/:id/promote": () =>
       json(200, {
         decision: gateDecision({
@@ -168,7 +176,7 @@ function registryRoutes(promoteOutcome: "promote" | "keep" = "promote") {
 }
 
 describe("model registry", () => {
-  it("explains the gate before running it, then shows the result", async () => {
+  it("shows what the gate would decide before anything is recorded, then promotes", async () => {
     const server = signedIn("admin", registryRoutes());
     renderApp(`/orgs/${ORG_A}/models`);
     expect(await screen.findByRole("heading", { name: "Champion" })).toBeInTheDocument();
@@ -180,21 +188,27 @@ describe("model registry", () => {
     await userEvent.click(
       screen.getByRole("button", { name: /Promote… Exponential smoothing \(ETS\)/ }),
     );
-    const dialog = screen.getByRole("dialog", {
-      name: /Run the promotion gate for Exponential smoothing/,
-    });
+    const dialog = screen.getByRole("dialog", { name: /^Promote Exponential smoothing/ });
     expect(dialog).toHaveTextContent("the current champion, Moving average · a2000000");
-    expect(dialog).toHaveTextContent(
-      "Look 1 against this champion: it promotes only if p < 0.0250.",
-    );
     expect(within(dialog).getByRole("link", { name: "report" })).toHaveAttribute(
       "href",
       `/orgs/${ORG_A}/evidence/${BACKTEST_ID}`,
     );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Run gate and promote if it passes" }),
+    // The preview: the server's test result, before the admin confirms anything.
+    const preview = await within(dialog).findByRole("region", {
+      name: "What the gate would decide now",
+    });
+    expect(within(preview).getByText("Would promote")).toBeInTheDocument();
+    expect(preview).toHaveTextContent("0.004, below the threshold 0.0250 (look 1)");
+    expect(preview).toHaveTextContent("0.0100 to 0.0900");
+    expect(preview).toHaveTextContent("Tested on 12 held-out origins");
+    expect(preview).toHaveTextContent("This preview records nothing");
+    expect(server.calls("GET /api/v1/orgs/:org/models/:id/gate-preview")[0]?.path).toBe(
+      `/api/v1/orgs/${ORG_A}/models/${MODEL_CANDIDATE}/gate-preview`,
     );
+    expect(server.calls("POST /api/v1/orgs/:org/models/:id/promote")).toHaveLength(0);
 
+    await userEvent.click(within(dialog).getByRole("button", { name: "Promote to champion" }));
     const result = await screen.findByRole("dialog", {
       name: "Exponential smoothing (ETS) is now champion",
     });
@@ -203,20 +217,102 @@ describe("model registry", () => {
     expect(server.calls("POST /api/v1/orgs/:org/models/:id/promote")[0]?.path).toBe(
       `/api/v1/orgs/${ORG_A}/models/${MODEL_CANDIDATE}/promote`,
     );
+    // Refreshing the registry after the decision doesn't re-run the preview.
+    expect(server.calls("GET /api/v1/orgs/:org/models/:id/gate-preview")).toHaveLength(1);
     await userEvent.click(within(result).getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("reports when the champion is kept", async () => {
-    signedIn("admin", registryRoutes("keep"));
+  it("warns before recording a decision the gate would not pass", async () => {
+    const server = signedIn("admin", registryRoutes("keep"));
     renderApp(`/orgs/${ORG_A}/models`);
     await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run gate and promote if it passes" }),
-    );
+    const dialog = screen.getByRole("dialog", { name: /^Promote/ });
+    expect(await within(dialog).findByText("Would keep the champion")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("so the gate would keep the champion");
+    expect(dialog).toHaveTextContent("Recording this decision rejects the candidate for good");
+    expect(server.calls("POST /api/v1/orgs/:org/models/:id/promote")).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Record the decision" }));
     const result = await screen.findByRole("dialog", { name: "The champion stays" });
     expect(result).toHaveTextContent("not below the threshold");
     expect(result).toHaveTextContent("The candidate is now rejected.");
+  });
+
+  it("doesn't offer to record a test there is too little data for", async () => {
+    signedIn("admin", registryRoutes("promote", "insufficient_data"));
+    renderApp(`/orgs/${ORG_A}/models`);
+    await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
+    const dialog = screen.getByRole("dialog", { name: /^Promote/ });
+    expect(await within(dialog).findByText("Not enough data to test")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("There are too few scored weeks to test.");
+    expect(within(dialog).getByRole("button", { name: "Promote to champion" })).toBeDisabled();
+  });
+
+  it("shows the server's refusal from the preview and blocks promotion", async () => {
+    signedIn("admin", {
+      ...registryRoutes(),
+      "GET /api/v1/orgs/:org/models/:id/gate-preview": () =>
+        apiError(
+          409,
+          "stale_evidence",
+          "This candidate was evaluated against a different champion; run a new backtest.",
+        ),
+    });
+    renderApp(`/orgs/${ORG_A}/models`);
+    await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
+    const dialog = screen.getByRole("dialog", { name: /^Promote/ });
+    expect(await within(dialog).findByText("This candidate can't be promoted")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("evaluated against a different champion");
+    expect(within(dialog).getByRole("button", { name: "Promote to champion" })).toBeDisabled();
+  });
+
+  it("explains a refusal that arrives after a preview was shown", async () => {
+    // The preview is refetched (for example when the window regains focus); meanwhile another admin
+    // promoted a different model, so the server now refuses. The dialog must say why the button is off
+    // rather than keep showing the earlier "Would promote".
+    let refuse = false;
+    const server = signedIn("admin", {
+      ...registryRoutes(),
+      "GET /api/v1/orgs/:org/models/:id/gate-preview": () =>
+        refuse
+          ? apiError(
+              409,
+              "stale_evidence",
+              "This candidate was evaluated against a different champion; run a new backtest.",
+            )
+          : json(200, gatePreviewView("promote")),
+    });
+    renderApp(`/orgs/${ORG_A}/models`);
+    await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
+    const dialog = screen.getByRole("dialog", { name: /^Promote/ });
+    expect(await within(dialog).findByText("Would promote")).toBeInTheDocument();
+    refuse = true;
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    expect(await within(dialog).findByText("This candidate can't be promoted")).toBeInTheDocument();
+    focusManager.setFocused(undefined);
+    expect(server.calls("GET /api/v1/orgs/:org/models/:id/gate-preview")).toHaveLength(2);
+    expect(within(dialog).queryByText("Would promote")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Promote to champion" })).toBeDisabled();
+  });
+
+  it("still lets an admin run the gate when the preview fails", async () => {
+    const server = signedIn("admin", {
+      ...registryRoutes(),
+      "GET /api/v1/orgs/:org/models/:id/gate-preview": () =>
+        apiError(500, "internal_server_error", "Something went wrong."),
+    });
+    renderApp(`/orgs/${ORG_A}/models`);
+    await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
+    const dialog = screen.getByRole("dialog", { name: /^Promote/ });
+    expect(await within(dialog).findByText("The preview couldn't be loaded")).toBeInTheDocument();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Run gate and promote if it passes" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Exponential smoothing (ETS) is now champion" }),
+    ).toBeInTheDocument();
+    expect(server.calls("POST /api/v1/orgs/:org/models/:id/promote")).toHaveLength(1);
   });
 
   it("won't run the gate on stale evidence", async () => {
@@ -228,9 +324,7 @@ describe("model registry", () => {
     renderApp(`/orgs/${ORG_A}/models`);
     await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
     expect(screen.getByText("This evidence is out of date")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Run gate and promote if it passes" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Promote to champion" })).toBeDisabled();
   });
 
   it("rolls the champion back after confirmation", async () => {
@@ -249,6 +343,38 @@ describe("model registry", () => {
       `/api/v1/orgs/${ORG_A}/models/${MODEL_CHAMPION}/rollback`,
     );
   });
+
+  it.each(["rollback", "promotion"] as const)(
+    "marks cached monitoring stale after a %s, so it never shows the old champion",
+    async (action) => {
+      signedIn("admin", {
+        ...registryRoutes(),
+        "GET /api/v1/orgs/:org/monitoring": () => json(200, monitoringView()),
+      });
+      const { router, client } = renderApp(`/orgs/${ORG_A}/models/monitoring`);
+      expect(await screen.findByRole("heading", { name: "Monitoring" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(client.getQueryState(productKeys.monitoring(ORG_A, null))?.status).toBe("success"),
+      );
+      await router.navigate(`/orgs/${ORG_A}/models`);
+      if (action === "rollback") {
+        await userEvent.click(await screen.findByRole("button", { name: "Roll back" }));
+        await userEvent.click(
+          within(screen.getByRole("alertdialog")).getByRole("button", { name: "Roll back" }),
+        );
+        expect(await screen.findByText("Champion rolled back")).toBeInTheDocument();
+      } else {
+        await userEvent.click(await screen.findByRole("button", { name: /Promote…/ }));
+        // Confirm only once the preview is in (the button waits for it).
+        await screen.findByText("Would promote");
+        await userEvent.click(screen.getByRole("button", { name: "Promote to champion" }));
+        await screen.findByRole("dialog", { name: /is now champion/ });
+      }
+      await waitFor(() =>
+        expect(client.getQueryState(productKeys.monitoring(ORG_A, null))?.isInvalidated).toBe(true),
+      );
+    },
+  );
 
   it("is read-only for analysts", async () => {
     signedIn("analyst", registryRoutes());
@@ -274,12 +400,28 @@ describe("monitoring", () => {
     const points = within(chart).getAllByRole("img");
     expect(points).toHaveLength(4);
     expect(points[3]).toHaveAccessibleName(/coverage breach$/);
+    // Weekly points: one tab stop, End reaches the latest week.
+    expect(points.filter((p) => p.getAttribute("tabindex") === "0")).toEqual([points[0]]);
+    points[0]!.focus();
+    await userEvent.keyboard("{End}");
+    expect(points[3]).toHaveFocus();
     expect(chart.querySelectorAll(".sw-mark-fill--breach")).toHaveLength(1);
     expect(screen.getByText("Coverage breach")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Coverage breaches" })).toBeInTheDocument();
     expect(screen.getByText("Champion rolled back")).toBeInTheDocument();
     expect(screen.getByText("after a coverage breach")).toBeInTheDocument();
     expect(screen.getByText("Analysts and above can run the weekly cycle.")).toBeInTheDocument();
+  });
+
+  it("reads an event's reason from its own field, with or without the deprecated details", async () => {
+    const view = monitoringView();
+    const event = view.events[0]!;
+    signedIn("viewer", {
+      "GET /api/v1/orgs/:org/monitoring": () =>
+        json(200, { ...view, events: [{ ...event, details: {} }] }),
+    });
+    renderApp(`/orgs/${ORG_A}/models/monitoring`);
+    expect(await screen.findByText("after a coverage breach")).toBeInTheDocument();
   });
 
   it("runs the weekly cycle and reports what it did", async () => {

@@ -56,6 +56,7 @@ export type GateDecision = Schemas["GateDecisionView"];
 export type GateDecisionPage = Schemas["Page_GateDecisionView_"];
 export type GateOutcome = Schemas["GateOutcome"];
 export type PromotionResult = Schemas["PromotionResult"];
+export type GatePreviewResult = Schemas["GatePreviewView"];
 export type RollbackResult = Schemas["RollbackResult"];
 
 export type MonitoringView = Schemas["MonitoringView"];

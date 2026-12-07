@@ -25,7 +25,7 @@ import { useToast } from "../../components/ToastContext";
 import { formatInteger } from "../../lib/format";
 import { formatWeek } from "../../charts";
 import { FormError } from "../../components/FormError";
-import { ProductHeader, RoleHint, decodeSkuParam } from "../product/common";
+import { ProductHeader, RoleHint, useSkuParam } from "../product/common";
 import { formatUnits } from "../product/format";
 import { JobProgress, useJob } from "../product/jobs";
 import { productKeys } from "../product/keys";
@@ -183,7 +183,7 @@ function ForecastsPage() {
                 empty={q ? "No SKU matches." : "This run has no SKUs."}
               />
               <Pagination
-                label="Forecast pages"
+                label="Forecasts pagination"
                 hasPrevious={page > 0}
                 hasNext={offset + PAGE_SIZE < latest.data.total}
                 onPrevious={() =>
@@ -278,7 +278,7 @@ function RunForecastPanel() {
 function FanPage() {
   const params = useParams();
   const runId = params.runId ?? "";
-  const sku = decodeSkuParam(params.sku);
+  const sku = useSkuParam();
   const { org } = useOrg();
   const fan = useQuery({
     queryKey: productKeys.fan(org.id, runId, sku),

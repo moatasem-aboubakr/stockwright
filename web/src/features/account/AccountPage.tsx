@@ -11,6 +11,7 @@ import { Button } from "../../components/Button";
 import { DateTime } from "../../components/DateTime";
 import { Dialog } from "../../components/Dialog";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { DescriptionList, PageHeader, Panel, usePageTitle } from "../../components/Page";
 import { PasswordField } from "../../components/PasswordField";
@@ -67,7 +68,7 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
   const me = useMe();
   const auth = useAuth();
   const navigate = useNavigate();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } = useFormErrors<
     "password" | "code"
   >();
   const [password, setPassword] = useState("");
@@ -141,6 +142,7 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <form id="delete-account" ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+        <ErrorSummary items={summary} />
         <PasswordField
           label="Password"
           autoComplete="current-password"

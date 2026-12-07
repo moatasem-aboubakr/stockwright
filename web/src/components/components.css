@@ -95,6 +95,13 @@
     color var(--sw-duration-fast) var(--sw-ease);
 }
 
+/* Keeps an icon placed after the text ("Next >") on the text's line; svg is a block element (base.css). */
+.sw-button__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sw-space-1);
+}
+
 .sw-button--sm {
   min-height: var(--sw-control-height-sm);
   padding: 0 var(--sw-space-3);
@@ -384,6 +391,24 @@
 
 .sw-form-error:focus {
   outline: none;
+}
+
+.sw-error-summary__title {
+  font-size: var(--sw-text-base);
+  margin: 0;
+}
+
+.sw-error-summary__list {
+  margin: 0;
+  padding-left: 1.25em;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sw-space-1);
+}
+
+.sw-error-summary__list a {
+  color: inherit;
+  text-decoration: underline;
 }
 
 /* ---------- Alerts and badges ---------- */
@@ -806,6 +831,9 @@
 /* ---------- Tables ---------- */
 
 .sw-table-scroll {
+  /* The containing block of absolutely positioned descendants (visually hidden labels in cells): without it
+     they escape the scroll clip and widen the whole page on narrow screens. */
+  position: relative;
   overflow-x: auto;
   border: var(--sw-border-width) solid var(--sw-color-border);
   border-radius: var(--sw-radius-lg);
@@ -870,6 +898,21 @@
 .sw-table td.sw-table__cell--end,
 .sw-table th.sw-table__cell--end {
   text-align: right;
+}
+
+/* A number with a note under it (interval, difference from target): both lines line up with the other
+   numbers in the column, and the note never breaks into a narrow column of single words. */
+.sw-table__cell--end .sw-cell-stack {
+  align-items: flex-end;
+}
+
+.sw-table__cell--end .sw-cell-stack > * {
+  white-space: nowrap;
+}
+
+/* "Sep 5, 2011" reads as one value; it never breaks over two lines in a table. */
+.sw-table time {
+  white-space: nowrap;
 }
 
 .sw-table__sort {

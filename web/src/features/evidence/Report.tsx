@@ -30,6 +30,7 @@ import {
   fmt,
   formatPoints,
   formatUnits,
+  originCount,
   withCi,
 } from "../product/format";
 import { productKeys } from "../product/keys";
@@ -42,7 +43,14 @@ import type {
   FamilyRow,
 } from "../product/types";
 import { FrontierChart } from "./charts/FrontierChart";
-import { buildCaveats, fillStatement, inventoryStatement, ruleName } from "./statements";
+import {
+  buildCaveats,
+  fillStatement,
+  inventoryStatement,
+  originWindows,
+  ruleName,
+  selectionStatement,
+} from "./statements";
 
 const ROLE_LABEL: Record<FamilyRow["role"], string> = {
   candidate: "Candidate",
@@ -229,12 +237,22 @@ function AccuracyPanel({ summary }: { summary: BacktestSummary }) {
   const h = summary.headline;
   const cov80 = coverageReading(h.coverage_80, 0.8);
   const cov95 = coverageReading(h.coverage_95, 0.95);
+  const selected = selectionStatement(summary.data);
   return (
     <Panel
       title="Forecast accuracy"
-      description={`${familyLabel(h.best_model)} had the lowest error and is saved as a candidate model. Errors are scaled quantile loss (lower is better), averaged over SKUs.`}
+      description={
+        selected
+          ? `${familyLabel(h.best_model)} had the lowest error on the selection origins and is saved as a candidate model. The figures below are from the held-out origins only. Errors are scaled quantile loss (lower is better), averaged over SKUs.`
+          : `${familyLabel(h.best_model)} had the lowest error and is saved as a candidate model. Errors are scaled quantile loss (lower is better), averaged over SKUs.`
+      }
     >
       <div className="sw-stack">
+        {selected && (
+          <p>
+            <strong>{selected}.</strong>
+          </p>
+        )}
         <StatGrid>
           <Stat
             label="Best model"
@@ -332,6 +350,17 @@ function FamiliesPanel({ summary }: { summary: BacktestSummary }) {
           formatNumber(r.sql, { digits: 3 })
         ),
     },
+    ...(summary.families.some((r) => r.selection_sql !== null && r.selection_sql !== undefined)
+      ? [
+          {
+            id: "selection",
+            header: "SQL on selection origins",
+            numeric: true,
+            sortValue: (r: FamilyRow) => r.selection_sql ?? null,
+            cell: (r: FamilyRow) => formatNumber(r.selection_sql ?? null, { digits: 3 }),
+          },
+        ]
+      : []),
     {
       id: "wql",
       header: "WQL",
@@ -385,7 +414,11 @@ function FamiliesPanel({ summary }: { summary: BacktestSummary }) {
   return (
     <Panel
       title="Models compared"
-      description="SQL: scaled quantile loss; WQL: weighted quantile loss; MASE: scaled error of the median. Lower is better for all three. Confidence intervals are computed for the best model; the others are point estimates on the same weeks and SKUs."
+      description={`SQL: scaled quantile loss; WQL: weighted quantile loss; MASE: scaled error of the median. Lower is better for all three. Confidence intervals are computed for the best model; the others are point estimates on the same weeks and SKUs.${
+        originWindows(summary.data).split
+          ? " The model with the lowest SQL on the selection origins was chosen; every other column is measured on the held-out origins."
+          : ""
+      }`}
     >
       <DataTable
         caption="Accuracy and calibration by model"
@@ -413,7 +446,7 @@ function ClassesPanel({ summary }: { summary: BacktestSummary }) {
     { id: "cls", header: "Demand class", rowHeader: true, cell: (r) => <ClassBadge cls={r.cls} /> },
     {
       id: "skus",
-      header: "SKUs",
+      header: "SKUs now",
       numeric: true,
       sortValue: (r) => r.n_skus,
       cell: (r) => formatInteger(r.n_skus),
@@ -443,7 +476,7 @@ function ClassesPanel({ summary }: { summary: BacktestSummary }) {
   return (
     <Panel
       title="By demand class"
-      description="Coverage is for the best model. Lumpy and intermittent SKUs are naturally harder to forecast."
+      description="Coverage is for the best model. Lumpy and intermittent SKUs are naturally harder to forecast. A SKU is classed again at every forecast origin and scored under the class it had then; SKUs now counts each SKU once, by its class at the latest origin, so a class can have scores and no SKUs now."
     >
       <DataTable
         caption="Accuracy by demand class"
@@ -520,6 +553,7 @@ function ProtocolPanel({
   backtest: BacktestView;
 }) {
   const d = summary.data;
+  const windows = originWindows(d);
   const decision: DecisionSummary | null = summary.decision;
   return (
     <Panel title="How this was tested">
@@ -539,7 +573,9 @@ function ProtocolPanel({
           },
           {
             term: "Forecast origins",
-            detail: `${d.scored_origins.length} scored weeks${d.scored_origins[0] ? ` from ${formatWeek(d.scored_origins[0])}` : ""}, each forecasting ${d.horizon} weeks ahead, plus ${d.origins.length - d.scored_origins.length} warm-up weeks for calibration`,
+            detail: windows.split
+              ? `Model selected on ${originCount(windows.selection)}${d.selection_origins?.[0] ? ` from ${formatWeek(d.selection_origins[0])}` : ""}, then evaluated on ${originCount(windows.evaluation, "held-out ")}${d.scored_origins[0] ? ` from ${formatWeek(d.scored_origins[0])}` : ""}; each origin forecasts ${d.horizon} weeks ahead, plus ${originCount(windows.warmup, "warm-up ")} for calibration. The selection used no week the evaluation scores${d.selection_cutoff ? ` (nothing after ${formatWeek(d.selection_cutoff)})` : ""}.`
+              : `${d.scored_origins.length} scored weeks${d.scored_origins[0] ? ` from ${formatWeek(d.scored_origins[0])}` : ""}, each forecasting ${d.horizon} weeks ahead, plus ${d.origins.length - d.scored_origins.length} warm-up weeks for calibration`,
           },
           {
             term: "Models",

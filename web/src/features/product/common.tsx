@@ -1,7 +1,7 @@
 /** Building blocks shared by the product screens. */
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useLocation, useParams } from "react-router";
 
 import { api, unwrap } from "../../api/client";
 import { apiErrorFrom } from "../../api/errors";
@@ -207,7 +207,25 @@ export function ProgressBar({
   );
 }
 
-/** react-router keeps "%2F" encoded inside a decoded parameter; SKUs may contain slashes. */
-export function decodeSkuParam(value: string | undefined): string {
-  return (value ?? "").replace(/%2F/gi, "/");
+/**
+ * The SKU in the current URL. SKU routes end in `:sku`, and links encode the SKU exactly once with
+ * encodeURIComponent (see productPath). react-router's own `params.sku` is lossy: it decodes every escape
+ * except "%2F", so a SKU "A/B" and a SKU that literally contains "A%2FB" both arrive as "A%2FB". The raw
+ * last path segment is decoded here instead, once, which is the exact inverse of the encoding.
+ */
+export function useSkuParam(): string {
+  const { sku } = useParams();
+  const { pathname } = useLocation();
+  return skuFromPathname(pathname, sku);
+}
+
+/** Decode the last segment of a still-encoded pathname (the `:sku` segment), exactly once. */
+export function skuFromPathname(pathname: string, fallback?: string): string {
+  const raw = pathname.replace(/\/+$/, "").split("/").at(-1) ?? "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // A malformed escape typed into the address bar: show what react-router matched rather than fail.
+    return fallback ?? raw;
+  }
 }

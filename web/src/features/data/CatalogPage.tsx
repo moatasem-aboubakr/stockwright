@@ -192,7 +192,11 @@ export function CatalogPage() {
       id: "last",
       header: "Last sale",
       cell: (i) =>
-        i.last_sale_week ? formatWeek(i.last_sale_week) : <span className="sw-muted">Never</span>,
+        i.last_sale_week ? (
+          <time dateTime={i.last_sale_week}>{formatWeek(i.last_sale_week)}</time>
+        ) : (
+          <span className="sw-muted">Never</span>
+        ),
     },
     { id: "onhand", header: "On hand", numeric: true, cell: (i) => formatUnits(i.on_hand) },
     {
@@ -285,7 +289,7 @@ export function CatalogPage() {
             }
           />
           <Pagination
-            label="Catalogue pages"
+            label="Catalogue pagination"
             hasPrevious={page > 0}
             hasNext={list.data !== undefined && offset + CATALOG_PAGE_SIZE < list.data.total}
             onPrevious={() => update({ page: page > 1 ? String(page - 1) : null }, false)}

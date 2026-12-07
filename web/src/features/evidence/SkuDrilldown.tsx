@@ -12,7 +12,7 @@ import { DescriptionList, Panel } from "../../components/Page";
 import { ErrorState, LoadingState } from "../../components/Status";
 import { DataTable } from "../../components/Table";
 import { formatInteger, formatNumber, formatPercent } from "../../lib/format";
-import { ClassBadge, ProductHeader, decodeSkuParam } from "../product/common";
+import { ClassBadge, ProductHeader, useSkuParam } from "../product/common";
 import { formatUnits } from "../product/format";
 import { productKeys } from "../product/keys";
 import { familyLabel } from "../product/labels";
@@ -30,7 +30,7 @@ function modelName(label: string, families: Record<string, string>): string {
 export function SkuDrilldown() {
   const params = useParams();
   const backtestId = params.backtestId ?? "";
-  const sku = decodeSkuParam(params.sku);
+  const sku = useSkuParam();
   const { org } = useOrg();
   const backtest = useBacktest(backtestId);
   const detail = useQuery({

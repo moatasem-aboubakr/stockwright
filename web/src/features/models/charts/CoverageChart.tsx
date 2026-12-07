@@ -21,6 +21,7 @@ import {
   markerPath,
   paddedDomain,
   tickCount,
+  useRovingPoints,
   weekAxisFormatter,
   weekDate,
   weekTicks,
@@ -72,6 +73,9 @@ export function CoverageChart({
   const rows: Row[] = points
     .map((p) => ({ ...p, date: weekDate(p.week) }))
     .sort((a, b) => a.date.getTime() - b.date.getTime());
+  const roving = useRovingPoints(
+    rows.flatMap((r, index) => (r.coverage80 === null ? [] : [index])),
+  );
 
   const scales = (innerWidth: number, innerHeight: number) => {
     const first = rows[0]?.date ?? new Date(0);
@@ -96,7 +100,7 @@ export function CoverageChart({
       summary="Share of SKUs whose actual weekly demand fell inside the forecast interval. Dashed lines are the targets."
       height={300}
       interactive
-      margin={{ top: 20, right: 72, bottom: 32, left: 48 }}
+      margin={{ top: 20, right: 80, bottom: 32, left: 48 }}
       legend={
         <Legend
           items={[
@@ -223,7 +227,8 @@ export function CoverageChart({
                   y1={y(level)}
                   y2={y(level)}
                 />
-                <text className="sw-chart-label" x={innerWidth + 6} y={y(level)} dy="0.32em">
+                {/* Clear of the last week's markers, which sit on the plot's right edge. */}
+                <text className="sw-chart-label" x={innerWidth + 10} y={y(level)} dy="0.32em">
                   {formatPercent(level, { digits: 0 })} target
                 </text>
               </g>
@@ -254,6 +259,8 @@ export function CoverageChart({
                   radius={3.5}
                   active={active === index}
                   label={coverageLabel(r)}
+                  tabStop={roving.isTabStop(index)}
+                  onFocus={() => roving.onPointFocus(index)}
                   onActivate={() => setActive(index)}
                   onDeactivate={() => setActive((current) => (current === index ? null : current))}
                 />

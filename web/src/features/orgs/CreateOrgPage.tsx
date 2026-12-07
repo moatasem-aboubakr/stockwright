@@ -7,6 +7,7 @@ import { queryKeys } from "../../api/queryKeys";
 import { useAuth, useMe } from "../../auth/AuthContext";
 import { Button, ButtonLink } from "../../components/Button";
 import { TextField } from "../../components/Field";
+import { ErrorSummary } from "../../components/ErrorSummary";
 import { FormError } from "../../components/FormError";
 import { PageHeader, Panel, usePageTitle } from "../../components/Page";
 import { useToast } from "../../components/ToastContext";
@@ -20,7 +21,8 @@ export function CreateOrgPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { formRef, fieldErrors, formError, showErrors, showApiError } = useFormErrors<"name">();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
+    useFormErrors<"name">();
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -51,6 +53,7 @@ export function CreateOrgPage() {
       />
       <Panel>
         <form ref={formRef} className="sw-stack" onSubmit={submit} noValidate>
+          <ErrorSummary items={summary} />
           <TextField
             label="Organisation name"
             description="Shown to your teammates; you can change it later."

@@ -225,7 +225,7 @@ function QuarantinePanel({
           empty="No stored rows for this reason."
         />
         <Pagination
-          label="Held-back rows pages"
+          label="Held-back rows pagination"
           {...paging.pagination(rows.data?.total, rows.isPlaceholderData)}
         />
       </div>

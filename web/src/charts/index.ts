@@ -39,4 +39,11 @@ export {
   weekDate,
   weekTicks,
 } from "./scales";
+export {
+  KEYBOARD_HINT,
+  KEYBOARD_HINT_SERIES,
+  chartPointTarget,
+  handleChartPointKey,
+  useRovingPoints,
+} from "./roving";
 export { useElementWidth } from "./useElementWidth";

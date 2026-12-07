@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type SubmitEvent, type ReactNode } from "react";
 
+import { reportAuthError } from "../api/authEvents";
 import { userMessage } from "../api/errors";
 import { Alert } from "./Alert";
 import { Button } from "./Button";
@@ -8,7 +9,10 @@ import { Dialog } from "./Dialog";
 export interface ConfirmDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Runs the action; the dialog closes when it resolves and shows the error when it rejects. */
+  /**
+   * Runs the action; the dialog closes when it resolves and shows the error when it rejects. A 401
+   * (session expired, or MFA pending) is routed to the auth handler, which sends the user to sign-in.
+   */
   onConfirm: () => Promise<unknown>;
   title: ReactNode;
   children?: ReactNode;
@@ -58,6 +62,9 @@ function OpenConfirmDialog({
       await onConfirm();
       onClose();
     } catch (caught) {
+      // An expired session goes to sign-in (and back here afterwards), like any failed query would;
+      // the action may call the API directly rather than through React Query.
+      reportAuthError(caught);
       setError(caught);
       setPending(false);
     }

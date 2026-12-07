@@ -53,8 +53,19 @@ describe("API keys", () => {
     const dialog = screen.getByRole("dialog", { name: "Create API key" });
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Ingest/ }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
-    expect(within(dialog).getByText(/Give the key a name/)).toBeInTheDocument();
-    expect(within(dialog).getByText("Choose at least one scope.")).toBeInTheDocument();
+    // Both problems: inline next to their fields, and in the focused summary with links to the fields.
+    const summary = within(dialog).getByRole("group", { name: "There are 2 problems" });
+    expect(summary).toHaveFocus();
+    expect(within(dialog).getAllByText(/Give the key a name/)).toHaveLength(2);
+    expect(within(dialog).getAllByText(/Choose at least one scope\./)).toHaveLength(2);
+    await userEvent.click(
+      within(summary).getByRole("link", { name: /^Name: Give the key a name/ }),
+    );
+    expect(within(dialog).getByLabelText("Name")).toHaveFocus();
+    await userEvent.click(
+      within(summary).getByRole("link", { name: /: Choose at least one scope\.$/ }),
+    );
+    expect(within(dialog).getAllByRole("checkbox")[0]).toHaveFocus();
 
     await userEvent.type(within(dialog).getByLabelText("Name"), "Warehouse sync");
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Read/ }));
@@ -114,6 +125,51 @@ describe("API keys", () => {
     expect(server.calls("DELETE /api/v1/orgs/:org/api-keys/:key")[0]?.path).toBe(
       `/api/v1/orgs/${ORG_A}/api-keys/key-1`,
     );
+  });
+});
+
+describe("session expiry inside a confirmation", () => {
+  it("sends a 401 from a dialog's direct API call to sign-in, keeping the way back", async () => {
+    let expired = false;
+    const server = mockApi({
+      "GET /api/v1/auth/me": () =>
+        expired
+          ? apiError(401, "not_authenticated", "Sign in to continue.")
+          : json(200, makeMe([membership(ORG_A, "admin")])),
+      "GET /api/v1/orgs/:org/api-keys": () => json(200, [KEY]),
+      "DELETE /api/v1/orgs/:org/api-keys/:key": () => {
+        expired = true;
+        return apiError(401, "not_authenticated", "Sign in to continue.");
+      },
+    });
+    const { router } = renderApp(`/orgs/${ORG_A}/settings/api-keys`);
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke Nightly POS export" }));
+    await userEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revoke key" }),
+    );
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe(
+      `?next=${encodeURIComponent(`/orgs/${ORG_A}/settings/api-keys`)}`,
+    );
+    expect(screen.getByText("Your session ended. Sign in again to continue.")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(server.calls("DELETE /api/v1/orgs/:org/api-keys/:key")).toHaveLength(1);
+  });
+
+  it("keeps other refusals inside the dialog", async () => {
+    mockApi({
+      "GET /api/v1/auth/me": () => json(200, makeMe([membership(ORG_A, "admin")])),
+      "GET /api/v1/orgs/:org/api-keys": () => json(200, [KEY]),
+      "DELETE /api/v1/orgs/:org/api-keys/:key": () =>
+        apiError(403, "forbidden", "You can't revoke this key."),
+    });
+    const { router } = renderApp(`/orgs/${ORG_A}/settings/api-keys`);
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke Nightly POS export" }));
+    const dialog = screen.getByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/orgs/${ORG_A}/settings/api-keys`);
   });
 });
 
@@ -238,14 +294,16 @@ describe("audit log", () => {
       },
     });
     renderApp(`/orgs/${ORG_A}/settings/audit`);
-    expect(await screen.findByRole("navigation", { name: "Audit log pages" })).toHaveTextContent(
-      "1–50",
-    );
+    expect(
+      await screen.findByRole("navigation", { name: "Audit log pagination" }),
+    ).toHaveTextContent("1–50");
     expect((await screen.findAllByText("Sam Rivera")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("Member role changed")).toHaveLength(50);
     await userEvent.click(screen.getByRole("button", { name: "Older" }));
     await waitFor(() => expect(screen.getAllByText("Member role changed")).toHaveLength(1));
-    expect(screen.getByRole("navigation", { name: "Audit log pages" })).toHaveTextContent("51–51");
+    expect(screen.getByRole("navigation", { name: "Audit log pagination" })).toHaveTextContent(
+      "51–51",
+    );
     expect(server.calls("GET /api/v1/orgs/:org/audit").at(-1)?.search).toContain("before=71");
     expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Newer" }));

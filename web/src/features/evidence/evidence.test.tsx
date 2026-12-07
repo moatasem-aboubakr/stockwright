@@ -18,7 +18,13 @@ import {
 } from "../product/testing";
 import type { BacktestSummary, DecisionSummary } from "../product/types";
 import { frontierPoints, pointLabel } from "./charts/FrontierChart";
-import { buildCaveats, fillStatement, inventoryStatement } from "./statements";
+import {
+  buildCaveats,
+  fillStatement,
+  inventoryStatement,
+  originWindows,
+  selectionStatement,
+} from "./statements";
 
 function decision(): DecisionSummary {
   const d = backtestSummary().decision;
@@ -78,6 +84,41 @@ describe("caveats", () => {
       "3 SKUs were left out of the backtest (2 too little history, 1 too few weeks with sales).",
     );
     expect(text).toContain("Chronos-2 didn't run: no model weights are configured.");
+  });
+
+  it("say the model was chosen on other origins than the ones it is scored on", () => {
+    const selection = buildCaveats(backtestSummary()).find((c) => c.id === "selection");
+    expect(selection?.text).toBe(
+      "Moving average was selected on 2 origins and evaluated on 2 held-out origins: every accuracy and stock figure in this report comes from the held-out origins, which the choice of model never saw. The promotion gate tests the model on the same held-out origins before it can drive orders.",
+    );
+    expect(selectionStatement(backtestSummary().data)).toBe(
+      "Selected on 2 origins, evaluated on 2 held-out origins",
+    );
+    expect(originWindows(backtestSummary().data)).toEqual({
+      split: true,
+      selection: 2,
+      evaluation: 2,
+      warmup: 2,
+    });
+  });
+
+  it("keep the selection-bias warning for reports made before the split", () => {
+    const legacy = backtestSummary();
+    const data = { ...legacy.data, origins: legacy.data.origins.slice(2) };
+    delete data.selection_origins;
+    delete data.evaluation_origins;
+    delete data.selection_cutoff;
+    const summary = { ...legacy, data };
+    expect(selectionStatement(summary.data)).toBeNull();
+    expect(buildCaveats(summary).find((c) => c.id === "selection")?.text).toMatch(
+      /was chosen on the same 2 weeks it is scored on, so its accuracy figures are somewhat optimistic/,
+    );
+    expect(originWindows(summary.data)).toEqual({
+      split: false,
+      selection: 0,
+      evaluation: 2,
+      warmup: 2,
+    });
   });
 
   it("flag small samples, wide or inconclusive intervals and miscalibration", () => {
@@ -283,21 +324,72 @@ describe("evidence page", () => {
     expect(within(models).getAllByRole("row")).toHaveLength(3);
     expect(within(models).getByText("Best")).toBeInTheDocument();
     expect(within(models).getByText("CI 0.550 to 0.680")).toBeInTheDocument();
+    // The choice of model and the reported figures use separate origins, and the report says so.
+    expect(
+      screen.getByText("Selected on 2 origins, evaluated on 2 held-out origins."),
+    ).toBeInTheDocument();
+    expect(
+      within(models).getByRole("columnheader", { name: /SQL on selection origins/ }),
+    ).toBeInTheDocument();
+    expect(within(models).getByText("0.580")).toBeInTheDocument();
+    expect(screen.getByText(/^Model selected on 2 origins from /)).toHaveTextContent(
+      /then evaluated on 2 held-out origins from .*, plus 2 warm-up origins for calibration\. The selection used no week the evaluation scores/,
+    );
     expect(screen.getByText("worker crashed")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "MUG-BLUE" })).toHaveAttribute(
       "href",
       `/orgs/${ORG_A}/evidence/${BACKTEST_ID}/skus/MUG-BLUE`,
     );
 
-    // The frontier is keyboard-explorable: each point is focusable and shows its values.
+    // The frontier is keyboard-explorable: one tab stop, arrow keys between points, and each point
+    // names itself and shows its values.
     const chart = screen.getByRole("group", { name: /Fill rate against stock held/ });
+    expect(chart).toHaveAccessibleDescription(/up and down arrow keys switch between series/);
     const points = within(chart).getAllByRole("img");
     expect(points).toHaveLength(6);
-    points[4]!.focus();
+    expect(points.map((p) => p.getAttribute("tabindex"))).toEqual([
+      "0",
+      "-1",
+      "-1",
+      "-1",
+      "-1",
+      "-1",
+    ]);
+    points[0]!.focus();
+    // Down: from the policy series to the nearest rule point; Right: along the rule's sweep of N.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(points[3]).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(points[4]).toHaveFocus();
     expect(points[4]).toHaveAccessibleName(
       "Your N-weeks rule, N = 4 weeks (current setting): 92.3% fill rate with 12.5 units on hand per SKU",
     );
     expect(await screen.findByText("N = 4 weeks")).toBeInTheDocument();
+    expect(points.filter((p) => p.getAttribute("tabindex") === "0")).toEqual([points[4]]);
+  });
+
+  it("labels the per-class SKU count as the latest classification, not the scored SKUs", async () => {
+    // Classes are assigned per origin: a class can have scores from earlier origins and no SKU in it now
+    // (seen on the demo data: "Smooth", 0 SKUs, with a SQL and coverage).
+    const summary = backtestSummary();
+    const view = backtestView({
+      summary: {
+        ...summary,
+        per_class: [
+          { ...summary.per_class[0]!, cls: "smooth", n_skus: 0 },
+          ...summary.per_class.slice(1),
+        ],
+      },
+    });
+    signedIn("viewer", {
+      "GET /api/v1/orgs/:org/backtests": () => json(200, page([view])),
+      "GET /api/v1/orgs/:org/backtests/:id": () => json(200, view),
+      "GET /api/v1/orgs/:org/catalog": () => json(200, page([catalogItem()])),
+    });
+    renderApp(`/orgs/${ORG_A}/evidence`);
+    const table = await screen.findByRole("table", { name: "Accuracy by demand class" });
+    expect(within(table).getByRole("columnheader", { name: /SKUs now/ })).toBeInTheDocument();
+    expect(screen.getByText(/so a class can have scores and no SKUs now\./)).toBeInTheDocument();
   });
 
   it("drills into one SKU", async () => {

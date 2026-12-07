@@ -25,9 +25,14 @@ test.describe("signed-out screens (production build under the production CSP)", 
     await mockSignedOut(page);
     await page.goto("/sign-in");
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByLabel("E-mail address")).toBeFocused();
-    await expect(page.getByText("Enter your e-mail address.")).toBeVisible();
+    // Two problems: the summary at the top of the form takes focus and links to each field.
+    const summary = page.getByRole("group", { name: "There are 2 problems" });
+    await expect(summary).toBeFocused();
+    await expect(page.getByText("Enter your e-mail address.").first()).toBeVisible();
     await expectNoAxeViolations(page);
+    await summary.getByRole("link", { name: /^E-mail address:/ }).click();
+    await expect(page.getByLabel("E-mail address")).toBeFocused();
+    await expect(page).toHaveURL(/\/sign-in$/);
   });
 
   test("a protected page sends a signed-out visitor to sign-in", async ({ page }) => {

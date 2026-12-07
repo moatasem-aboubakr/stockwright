@@ -16,6 +16,7 @@ import {
   catalogSku,
   fanChart,
   gateDecision,
+  gatePreview,
   latestForecast,
   model,
   monitoringView,
@@ -74,7 +75,8 @@ const ORG_ROUTES: Record<string, unknown> = {
   [`/forecasts/${RUN_ID}/skus/MUG-BLUE`]: fanChart(),
   "/order-proposals": pageOf([proposalDetail()]),
   [`/order-proposals/${PROPOSAL_ID}`]: proposalDetail(),
-  "/models": pageOf([model(), champion]),
+  "/models": pageOf([model({ parent_id: champion.id }), champion]),
+  [`/models/${model().id}/gate-preview`]: gatePreview("promote", { champion_id: champion.id }),
   "/gate-decisions": pageOf([gateDecision({ challenger_id: champion.id })]),
   "/monitoring": monitoringView({ champion_id: champion.id }),
 };
@@ -147,9 +149,17 @@ test("chart points and the explanation dialog work from the keyboard", async ({ 
   await page.goto(`/orgs/${ORG}/evidence`);
   const frontier = page.getByRole("group", { name: /Fill rate against stock held/ });
   await expect(frontier).toBeVisible();
+  // One tab stop per chart: Tab reaches the first point; the arrow keys move between points.
+  const points = frontier.getByRole("img");
+  await expect(frontier.locator('[tabindex="0"]')).toHaveCount(1);
+  await points.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
   const point = frontier.getByRole("img", { name: /Your N-weeks rule, N = 4 weeks/ });
-  await point.focus();
+  await expect(point).toBeFocused();
   await expect(page.locator(".sw-chart-tooltip")).toContainText("N = 4 weeks");
+  await page.keyboard.press("Tab");
+  await expect(frontier.locator(":focus")).toHaveCount(0);
 
   await page.goto(`/orgs/${ORG}/orders/${PROPOSAL_ID}`);
   await page.getByRole("button", { name: "Why? Explain the order for MUG-BLUE" }).click();
@@ -158,6 +168,28 @@ test("chart points and the explanation dialog work from the keyboard", async ({ 
   await expectNoAxeViolations(page);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+});
+
+test("the promote dialog shows the gate preview before anything is recorded", async ({ page }) => {
+  const problems = watchForProblems(page);
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  await mockApi(page);
+  await page.goto(`/orgs/${ORG}/models`);
+  await page.getByRole("button", { name: /Promote…/ }).click();
+  const dialog = page.getByRole("dialog", { name: /^Promote / });
+  const preview = dialog.getByRole("region", { name: "What the gate would decide now" });
+  await expect(preview).toContainText("Would promote");
+  await expect(preview).toContainText("Tested on 12 held-out origins");
+  await expect(dialog.getByRole("button", { name: "Promote to champion" })).toBeEnabled();
+  await expectNoAxeViolations(page);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(posts).toEqual([]);
+  expect(problems.cspViolations).toEqual([]);
+  expect(problems.consoleErrors).toEqual([]);
 });
 
 test("the product screens fit a 360px screen without horizontal scrolling", async ({ page }) => {

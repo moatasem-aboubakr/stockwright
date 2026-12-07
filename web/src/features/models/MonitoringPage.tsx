@@ -30,7 +30,7 @@ import { productKeys } from "../product/keys";
 import { MODEL_STAGE, eventLabel, familyLabel, humanise, shortId } from "../product/labels";
 import type { ModelStage, MonitoringEvent } from "../product/types";
 import { CoverageChart } from "./charts/CoverageChart";
-import { ModelsNav, SECTION } from "./shared";
+import { ModelsNav, SECTION, invalidateModelQueries } from "./shared";
 
 function stageLabel(stage: string): string {
   return stage in MODEL_STAGE ? MODEL_STAGE[stage as ModelStage].label : humanise(stage);
@@ -155,7 +155,7 @@ export function MonitoringPage() {
                     id: "week",
                     header: "Window ending",
                     rowHeader: true,
-                    cell: (b) => formatWeek(b.window_end),
+                    cell: (b) => <time dateTime={b.window_end}>{formatWeek(b.window_end)}</time>,
                   },
                   {
                     id: "model",
@@ -200,7 +200,8 @@ export function MonitoringPage() {
 }
 
 function EventItem({ event }: { event: MonitoringEvent }) {
-  const reason = stringAt(event.details, "reason");
+  // `reason` is the event's own field; `details.reason` is the deprecated copy older APIs sent.
+  const reason = event.reason ?? stringAt(event.details, "reason");
   const tone =
     event.action === "monitoring.breach" || event.action === "model.artifact_corrupt"
       ? "danger"
@@ -259,12 +260,8 @@ function CyclePanel() {
   const queryClient = useQueryClient();
   const [jobId, setJobId] = useState<string | null>(null);
   const job = useJob(org.id, jobId, (finished) => {
-    for (const key of [
-      productKeys.models(org.id),
-      productKeys.forecasts(org.id),
-      productKeys.proposals(org.id),
-      ["org", org.id, "monitoring"],
-    ]) {
+    void invalidateModelQueries(queryClient, org.id);
+    for (const key of [productKeys.forecasts(org.id), productKeys.proposals(org.id)]) {
       void queryClient.invalidateQueries({ queryKey: key });
     }
     if (finished.status === "succeeded")
