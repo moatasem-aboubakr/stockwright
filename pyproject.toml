@@ -28,6 +28,7 @@ dependencies = [
     "scipy>=1.15",
     "lightgbm>=4.6",
     "statsforecast>=2.0",
+    "email-validator>=2.2",
 ]
 
 [project.optional-dependencies]
