@@ -1,0 +1,28 @@
+# Build context for deploy/Dockerfile. Allow-list style: ignore everything, then re-include what the stages copy.
+*
+
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!alembic.ini
+!src/
+!migrations/
+!deploy/healthcheck.py
+!deploy/static/
+!web/
+
+# Never send caches, local state, secrets or build output into the context.
+**/__pycache__
+**/*.py[cod]
+**/.DS_Store
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+web/node_modules
+web/dist
+web/playwright-report
+web/test-results
+web/.vite
+web/coverage

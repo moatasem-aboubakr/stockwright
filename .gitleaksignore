@@ -1,0 +1,4 @@
+# Reviewed gitleaks false positives (fingerprint = commit:file:rule:line). Prefer an inline `gitleaks:allow`
+# comment for new code; list a fingerprint here only for findings already in history.
+# A deliberately weak password literal in a registration-validation test.
+5339b8d5920979eda54a7e7d4aab39daf6800d7e:tests/platform/test_auth_flows.py:generic-api-key:361

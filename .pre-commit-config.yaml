@@ -1,0 +1,49 @@
+# Git hooks: `pre-commit install` (run by `make setup` when pre-commit is available).
+# Python tools run from the project's locked environment (uv run), so hook and CI versions never drift.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+      - id: check-yaml
+        args: ["--unsafe"]  # syntax only; compose files use merge keys and custom tags are not needed
+      - id: check-toml
+      - id: check-json
+        exclude: ^web/(tsconfig.*\.json)$  # tsconfig allows comments
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.0
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --fix
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        language: system
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy --strict (package and deploy scripts)
+        entry: uv run --locked mypy src deploy/healthcheck.py deploy/generate_env.py
+        language: system
+        pass_filenames: false
+        files: ^(src/|deploy/.*\.py$|pyproject\.toml$)
+      - id: env-example
+        name: .env.example documents every setting
+        entry: uv run --locked pytest -q -p no:cacheprovider tests/ops/test_env_example.py
+        language: system
+        pass_filenames: false
+        files: ^(src/stockwright/app/config\.py|deploy/\.env.*example|deploy/docker-compose\.yml)$

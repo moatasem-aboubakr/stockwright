@@ -1,0 +1,260 @@
+# Stockwright single-host deployment (ARCHITECTURE §10). Usage from the repository root:
+#
+#   python deploy/generate_env.py          # writes deploy/.env and deploy/.env.postgres with fresh secrets
+#   docker compose -f deploy/docker-compose.yml up -d --build --wait
+#
+# Services: postgres, migrate (one-shot, owner role), api, worker, web (SPA + reverse proxy, the only published
+# port, bound to 127.0.0.1). Profiles: `demo` (seed-demo job) and `ops` (backup / restore jobs).
+# Secrets never appear in this file: runtime settings come from deploy/.env and the privileged database
+# credentials from deploy/.env.postgres, which only postgres, migrate and the backup/restore jobs receive.
+
+name: stockwright
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+x-app: &app
+  <<: *hardening
+  image: ${STOCKWRIGHT_IMAGE:-stockwright:local}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    target: runtime
+    args:
+      INSTALL_TSFM: ${INSTALL_TSFM:-false}
+  init: true
+  user: "10001:10001"
+  env_file: [.env]
+  tmpfs:
+    - /tmp:size=512m,mode=1777
+  volumes:
+    - stockwright-data:/var/stockwright
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    # The entrypoint starts as root to prepare PGDATA, then drops to the postgres user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    restart: unless-stopped
+    env_file: [.env.postgres]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: stockwright
+      STOCKWRIGHT_INIT_SQL: /opt/stockwright/init.sql
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # init.sh runs once, on first start with an empty data directory; init.sql must stay outside
+      # /docker-entrypoint-initdb.d (it needs the role passwords that init.sh provides).
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-stockwright.sh:ro
+      - ./postgres/init.sql:/opt/stockwright/init.sql:ro
+    tmpfs:
+      - /var/run/postgresql:size=16m,mode=2777
+      - /tmp:size=256m,mode=1777
+    shm_size: 256m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d stockwright -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [db]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    # Needs the owner-role URL (STOCKWRIGHT_MIGRATION_DATABASE_URL) from the privileged env file.
+    env_file: [.env, .env.postgres]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [db]
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+
+  api:
+    <<: *app
+    command: ["api", "--host", "0.0.0.0", "--port", "8000", "--workers", "${API_WORKERS:-1}"]
+    restart: unless-stopped
+    expose: ["8000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "/app/deploy/healthcheck.py", "api"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 30s
+    networks: [db, edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "${API_CPUS:-2}"
+          memory: ${API_MEMORY:-1g}
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "/app/deploy/healthcheck.py", "worker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # Longer than STOCKWRIGHT_WORKER_SHUTDOWN_GRACE_SECONDS (30 s): SIGTERM stops claiming, then the current job
+    # finishes or is released before the container is killed.
+    stop_grace_period: 60s
+    # Job child processes share this container's limits; backtests are the memory-heavy part (ARCHITECTURE §6).
+    networks: [db, edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_CPUS:-2}"
+          memory: ${WORKER_MEMORY:-3g}
+
+  web:
+    <<: *hardening
+    image: ${STOCKWRIGHT_WEB_IMAGE:-stockwright-web:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+    restart: unless-stopped
+    user: "101:101"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks: [edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+  seed-demo:
+    <<: *app
+    profiles: [demo]
+    command: ["seed-demo"]
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [db]
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+
+  backup:
+    <<: *hardening
+    profiles: [ops]
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    # Same uid as the application so the artifact volume is readable without extra capabilities.
+    user: "10001:10001"
+    entrypoint: ["/bin/bash", "/opt/stockwright/backup/backup.sh"]
+    restart: "no"
+    env_file: [.env.postgres]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: stockwright
+      HOME: /tmp
+      STOCKWRIGHT_BACKUP_DIR: /backups
+      STOCKWRIGHT_BACKUP_ARTIFACT_DIR: /var/stockwright/artifacts
+      STOCKWRIGHT_BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backup:/opt/stockwright/backup:ro
+      - stockwright-data:/var/stockwright:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [db]
+    healthcheck:
+      disable: true
+
+  restore:
+    <<: *hardening
+    profiles: [ops]
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    user: "10001:10001"
+    entrypoint: ["/bin/bash", "/opt/stockwright/backup/restore.sh"]
+    restart: "no"
+    env_file: [.env.postgres]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: ${RESTORE_DATABASE:-stockwright}
+      HOME: /tmp
+      STOCKWRIGHT_RESTORE_ARTIFACT_DIR: /var/stockwright/artifacts
+    volumes:
+      - ./backup:/opt/stockwright/backup:ro
+      - stockwright-data:/var/stockwright
+      - ${BACKUP_DIR:-./backups}:/backups:ro
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [db]
+    healthcheck:
+      disable: true
+
+networks:
+  # Database traffic only; no route to the outside world.
+  db:
+    internal: true
+  # Browser-facing proxy and egress (SMTP, Stripe) for api and worker.
+  edge: {}
+
+volumes:
+  postgres-data:
+  stockwright-data:
