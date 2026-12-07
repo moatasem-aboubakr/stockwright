@@ -79,8 +79,12 @@ query() {
 
 server_version="$(query 'SHOW server_version')" || die "cannot connect to the database"
 database_name="$(query 'SELECT current_database()')"
-revision="$(query "SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN 'none'
-                         ELSE (SELECT coalesce(max(version_num), 'none') FROM alembic_version) END")"
+# Two queries: PostgreSQL resolves every table of a statement when it parses it, so a single query that reads
+# alembic_version fails outright on a database that was never migrated instead of answering 'none'.
+revision="none"
+if [[ "$(query "SELECT to_regclass('public.alembic_version') IS NOT NULL")" == "t" ]]; then
+    revision="$(query "SELECT coalesce(max(version_num), 'none') FROM alembic_version")"
+fi
 
 # Dump to stdout so pg_dump may run anywhere (container, remote host); custom format, compressed.
 pg_dump --no-password --format=custom --compress=6 --dbname="$database" >"$work/database.dump" \

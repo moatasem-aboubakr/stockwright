@@ -1,7 +1,9 @@
 # Stockwright developer and operator tasks. `make help` lists them.
 #
 # Python tools run from the uv-managed virtualenv (.venv). On macOS, LightGBM needs an OpenMP runtime: the
-# libomp shipped inside torch (tsfm extra) or scikit-learn is put on DYLD_LIBRARY_PATH for test targets.
+# libomp shipped inside torch (tsfm extra), scikit-learn or Homebrew (`brew install libomp`) is put on
+# DYLD_LIBRARY_PATH for the targets that run it. `make setup` stops with instructions when none is present;
+# `make setup UV_SYNC_ARGS="--extra tsfm"` installs torch (and the foundation models) instead.
 # Docker targets honour DOCKER (e.g. `make up DOCKER="docker --context colima-p1"`).
 
 SHELL := /bin/bash
@@ -23,10 +25,16 @@ DEMO_EMAIL ?=
 WEB_IMAGE ?= stockwright-web:local
 
 SITE_PACKAGES := $(VENV)/lib/python3.12/site-packages
+UV_SYNC_ARGS ?=
+# Directories that may hold libomp.dylib on macOS, in order of preference.
+OMP_CANDIDATES := $(CURDIR)/$(SITE_PACKAGES)/torch/lib $(CURDIR)/$(SITE_PACKAGES)/sklearn/.dylibs \
+	/opt/homebrew/opt/libomp/lib /usr/local/opt/libomp/lib
 ifeq ($(shell uname -s),Darwin)
-OMP_DIR := $(firstword $(wildcard $(CURDIR)/$(SITE_PACKAGES)/torch/lib $(CURDIR)/$(SITE_PACKAGES)/sklearn/.dylibs))
+OMP_DIR := $(patsubst %/libomp.dylib,%,$(firstword $(wildcard $(addsuffix /libomp.dylib,$(OMP_CANDIDATES)))))
 ifneq ($(OMP_DIR),)
 ML_ENV := DYLD_LIBRARY_PATH=$(OMP_DIR)
+else
+OMP_MISSING := 1
 endif
 endif
 # Backup/restore tests need pg_dump/pg_restore/psql; without them on PATH, run them inside the Postgres container:
@@ -36,6 +44,10 @@ ifneq ($(strip $(TEST_PG_EXEC)),)
 OPS_ENV := STOCKWRIGHT_TEST_PG_EXEC="$(TEST_PG_EXEC)"
 endif
 TEST_ENV := HF_HUB_OFFLINE=1 $(ML_ENV) $(OPS_ENV)
+OMP_HELP := brew install libomp, or make setup UV_SYNC_ARGS="--extra tsfm"
+ifdef OMP_MISSING
+$(warning libomp not found: LightGBM tests and jobs will fail on macOS ($(OMP_HELP)))
+endif
 
 .PHONY: help
 help: ## List targets
@@ -47,7 +59,12 @@ help: ## List targets
 # --------------------------------------------------------------------------------------------------------------
 .PHONY: setup
 setup: ## Install Python deps from uv.lock (+ web deps if web/ exists) and the git hooks
-	$(UV) sync --locked
+	$(UV) sync --locked $(UV_SYNC_ARGS)
+	@if [ "$$(uname -s)" = Darwin ]; then \
+		for d in $(OMP_CANDIDATES); do if [ -e "$$d/libomp.dylib" ]; then exit 0; fi; done; \
+		echo 'LightGBM needs libomp on macOS and none was found: $(OMP_HELP).' >&2; \
+		exit 1; \
+	fi
 	@if [ -f web/package-lock.json ]; then (cd web && $(NPM) ci); fi
 	@if command -v pre-commit >/dev/null; then pre-commit install; \
 		else echo "pre-commit not installed; skipping git hooks (pipx install pre-commit)"; fi

@@ -128,7 +128,10 @@ committed (`deploy/.gitignore`) and never put in an image (`.dockerignore`). Kee
 contain encrypted TOTP secrets but never the key.
 
 **Database role passwords** (no downtime for the owner and superuser; a short restart for the api role).
-Enter the new password with `\password`, which hashes it on the client so it never appears in server logs:
+Enter the new password with `\password`, which hashes it on the client so it never appears in server logs.
+Rotate the owner and api passwords once on any deployment first started with an `init.sh` older than the fix
+of 2026-12-07: that version printed both passwords to the postgres container log (`compose logs postgres`),
+and log retention or a log shipper may still hold them.
 
 ```sh
 compose exec postgres psql -U postgres -d stockwright
@@ -413,6 +416,10 @@ response; the steps are what the operator does.
   organisation's deletion was paid afterwards; a `cancel_orphaned_subscription` job cancels that subscription.
   If that job ends `failed` (e.g. Stripe unreachable five times, or no `STOCKWRIGHT_STRIPE_SECRET_KEY`), cancel the
   subscription named in its payload in the Stripe dashboard and refund the first invoice.
+- *Exception:* the log line `billing event for a second live subscription; it is canceled` means an
+  organisation paid a second Checkout session (an abandoned one paid later, or two owners paying). The first
+  subscription stays; a `cancel_orphaned_subscription` job cancels the second. Refund the second subscription's
+  first invoice in the Stripe dashboard; if the job ends `failed`, cancel that subscription there too.
 
 ### 9.8 Corrupt artifact
 - *Designed behaviour:* loading verifies the SHA-256 content address. A mismatch raises `ArtifactCorrupt` (a missing
@@ -475,6 +482,17 @@ response; the steps are what the operator does.
   request appears to come from the proxy. Block abusive networks at the TLS terminator. Tighten
   `STOCKWRIGHT_RATE_LIMIT_LOGIN_IP` temporarily if needed. Review `auth.login_failed` and `auth.account_locked`
   entries in the audit log.
+
+### 9.16 Postgres never becomes healthy after first start
+- *Symptoms:* `compose ps postgres` stays `starting` or `unhealthy`; migrate, api and worker never start (they wait
+  for a healthy database). `compose logs postgres` shows an error from `10-stockwright.sh` (for example
+  `STOCKWRIGHT_OWNER_PASSWORD must be set`), then `Skipping initialization` after the restart.
+- *Designed behaviour:* the postgres image runs `init.sh` only while the data directory is empty, so a failed
+  bootstrap is not retried. The healthcheck requires the `stockwright_api` role, so a database whose bootstrap
+  failed is never reported healthy and nothing connects to it.
+- *Do:* on a first deployment, where the database has never held data: `compose down`, fix `deploy/.env.postgres`,
+  remove the empty volume (`docker volume rm <project>_postgres-data`) and `compose up -d`. Never remove the
+  volume of a deployment that holds data: restore instead (section 8).
 
 ## 10. Releases and rollback
 

@@ -434,3 +434,95 @@ def test_backup_fails_cleanly_when_the_database_is_unreachable(pg_client: PgClie
     assert result.returncode == 1
     assert "cannot connect" in result.stderr
     assert list(backups.iterdir()) == []  # the partial directory was removed
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Database bootstrap script and never-migrated databases
+# ----------------------------------------------------------------------------------------------------------
+INIT_SH = DEPLOY_DIR / "postgres" / "init.sh"
+
+
+def _run_init_script(
+    admin_url: str, client: PgClient, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run init.sh where its psql runs. With STOCKWRIGHT_TEST_PG_EXEC the whole script runs inside the
+    server's container, as in production, because docker exec does not pass this machine's environment to the
+    container's psql; otherwise it runs here and libpq settings point psql at the test server."""
+    prefix = os.environ.get("STOCKWRIGHT_TEST_PG_EXEC")
+    if client.bin_dir is not None and prefix:
+        assignments = [f"{key}={value}" for key, value in env.items()]
+        return subprocess.run(  # noqa: S603 - test-controlled prefix and arguments
+            [*shlex.split(prefix), "env", *assignments, "bash", "-s"],
+            input=INIT_SH.read_text(),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    url = make_url(admin_url)
+    libpq = {"PGHOST": str(url.host), "PGPORT": str(url.port or 5432), "PGPASSWORD": str(url.password)}
+    return run_script(INIT_SH, client=client, env=env | libpq)
+
+
+@pytest.mark.db
+def test_init_script_never_prints_the_role_passwords(admin_url: str, pg_client: PgClient) -> None:
+    """The result rows of its set_config calls are the passwords; on first start they reached the container
+    log. ``STOCKWRIGHT_INIT_SQL=/dev/null`` keeps the test to those calls (init.sql prints no secrets)."""
+    name = f"sw_init_{uuid.uuid4().hex[:10]}"
+    owner, api = f"owner-{uuid.uuid4().hex}", f"api-{uuid.uuid4().hex}"
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    try:
+        result = _run_init_script(
+            admin_url,
+            pg_client,
+            {
+                "POSTGRES_USER": str(make_url(admin_url).username),
+                "POSTGRES_DB": name,
+                "STOCKWRIGHT_OWNER_PASSWORD": owner,
+                "STOCKWRIGHT_API_PASSWORD": api,
+                "STOCKWRIGHT_INIT_SQL": "/dev/null",
+            },
+        )
+    finally:
+        drop_database(admin_url, name)
+    assert result.returncode == 0, result.stderr
+    output = result.stdout + result.stderr
+    assert owner not in output
+    assert api not in output
+
+
+@pytest.mark.db
+def test_backup_and_restore_of_a_database_that_was_never_migrated(
+    admin_url: str, pg_client: PgClient, tmp_path: Path
+) -> None:
+    """Roles created, migrations not run: the backup records ``alembic_revision=none`` instead of failing."""
+    suffix = uuid.uuid4().hex[:10]
+    source, target = f"sw_bkp_new_{suffix}", f"sw_bkp_new_dst_{suffix}"
+    try:
+        _create_roles_only_database(admin_url, source)
+        _create_roles_only_database(admin_url, target)
+        made = run_script(
+            BACKUP_SH,
+            "--output-dir",
+            str(tmp_path / "backups"),
+            "--no-artifacts",
+            client=pg_client,
+            env={"STOCKWRIGHT_BACKUP_DATABASE_URL": pg_client.url_for(source)},
+        )
+        assert made.returncode == 0, made.stderr
+        backup_dir = Path(made.stdout.strip())
+        manifest = dict(line.split("=", 1) for line in (backup_dir / "MANIFEST").read_text().splitlines())
+        assert manifest["alembic_revision"] == "none"
+        done = run_script(
+            RESTORE_SH,
+            str(backup_dir),
+            "--no-artifacts",
+            client=pg_client,
+            env={"STOCKWRIGHT_RESTORE_DATABASE_URL": pg_client.url_for(target)},
+        )
+        assert done.returncode == 0, done.stderr
+        assert "alembic revision none" in done.stdout
+    finally:
+        drop_database(admin_url, source)
+        drop_database(admin_url, target)

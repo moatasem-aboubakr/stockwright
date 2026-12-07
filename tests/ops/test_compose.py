@@ -135,6 +135,10 @@ def test_health_checks_restart_policies_and_limits(services: dict[str, dict[str,
         assert limits.get("memory"), name
     assert services["api"]["healthcheck"]["test"][-1] == "api"
     assert services["worker"]["healthcheck"]["test"][-1] == "worker"
+    # A database whose bootstrap failed (no Stockwright roles) must never count as healthy.
+    postgres_check = services["postgres"]["healthcheck"]["test"][-1]
+    assert "pg_isready" in postgres_check
+    assert "rolname = 'stockwright_api'" in postgres_check
 
 
 def test_worker_gets_time_to_finish_or_release_its_job(services: dict[str, dict[str, Any]]) -> None:

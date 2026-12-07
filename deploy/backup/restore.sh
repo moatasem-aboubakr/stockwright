@@ -111,8 +111,11 @@ fi
 
 # 5. Post-check.
 expected="$(manifest_value alembic_revision)"
-actual="$(query "SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN 'none'
-                       ELSE (SELECT coalesce(max(version_num), 'none') FROM alembic_version) END")"
+# Two queries, as in backup.sh: a single statement that reads alembic_version fails on a database without it.
+actual="none"
+if [[ "$(query "SELECT to_regclass('public.alembic_version') IS NOT NULL")" == "t" ]]; then
+    actual="$(query "SELECT coalesce(max(version_num), 'none') FROM alembic_version")"
+fi
 [[ "$actual" == "$expected" ]] || die "restored revision '$actual' does not match the manifest ('$expected')"
 
 printf 'restored %s into %s (alembic revision %s, artifacts: %s)\n' \
