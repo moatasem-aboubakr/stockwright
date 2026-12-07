@@ -578,3 +578,13 @@ def test_usage_metering_and_monthly_backtest_limit(
     assert overview["metered"]["backtest_runs"] == 10
     assert overview["usage"]["members"] == 1
     assert overview["usage"]["skus"] == 0
+
+
+def test_webhook_values_are_logged_on_one_line() -> None:
+    """Defence in depth for plain-text logs: a value can never break the log line it is written to."""
+    forged = "evt_1\nWARNING forged entry\r\n" + "x" * 500
+    logged = billing._loggable(forged)
+    assert "\n" not in logged
+    assert "\r" not in logged
+    assert logged.startswith("evt_1\\nWARNING forged entry\\r\\n")
+    assert len(logged) == 200

@@ -131,7 +131,10 @@ def _seed_demo(args: argparse.Namespace) -> int:
     else:
         password = os.environ.get(DEMO_PASSWORD_ENV, "")
     if not password:
-        print(f"give the password on stdin (--password-stdin) or in {DEMO_PASSWORD_ENV}", file=sys.stderr)
+        # The variable's name as a literal: interpolating the constant reads like logging a password value.
+        print(
+            "give the password on stdin (--password-stdin) or in STOCKWRIGHT_DEMO_PASSWORD", file=sys.stderr
+        )
         return 2
     from stockwright.app.services import demo  # noqa: PLC0415 - keeps the ML stack out of other commands
 

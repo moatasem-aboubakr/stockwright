@@ -29,6 +29,7 @@ regression test, and `git log -S '<test name>'` finds the commit that added it w
 | SEC-14 | Deleting an organisation needed only its public slug: a stolen owner session could wipe the tenant | Medium | fixed (stage 4) |
 | SEC-15 | A paid re-subscription after a cancellation was ignored for good when its Checkout event arrived first | Medium | fixed (stage 4) |
 | SEC-16 | A second paid Checkout replaced the tracked subscription; the first kept billing and was never canceled | Low | fixed (stage 4) |
+| SEC-17 | Webhook values were logged without escaping line breaks (log forging in plain-text log mode) | Low | fixed (stage 4) |
 
 ---
 
@@ -371,3 +372,15 @@ regression test, and `git log -S '<test name>'` finds the commit that added it w
 - **Not done:** the second payment is canceled, not refunded; a refund for the partial period is a manual step
   in the Stripe dashboard. Expiring the other open Checkout sessions when one completes (Stripe's
   `checkout.sessions.expire`) would close the window entirely and is a recommended follow-up.
+
+## SEC-17: webhook values were logged without escaping line breaks
+
+- **Severity:** Low. Found by GitHub CodeQL (`py/log-injection`, three call sites in `services/billing.py`) after
+  publication. The values come from Stripe webhook payloads, which are rejected unless their signature verifies,
+  and the default JSON log format escapes control characters. In the plain-text log mode used in development, a
+  value containing a line break could still have started a forged log line.
+- **Fix:** `services/billing._loggable` escapes CR and LF and caps the length before a webhook value becomes a
+  log field. Regression test: `tests/platform/test_billing.py::test_webhook_values_are_logged_on_one_line`.
+- **Also reviewed:** CodeQL's `py/clear-text-logging-sensitive-data` alert on `cli.py` was a false positive: the
+  message printed the *name* of the environment variable that holds the demo password, never its value. The name
+  is now written as a literal, so no value flows from a password-named variable.

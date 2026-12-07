@@ -154,7 +154,7 @@ Why this project was chosen over ten others: [PROJECT_SELECTION](docs/research/P
 
 | | |
 |---|---|
-| Python tests | 1,884 (`pytest --co -q`): ML 423, platform 306, product 73, security 753, reliability 49, operations 216, experiments 64 |
+| Python tests | 1,887 (`pytest --co -q`): ML 423, platform 307, product 73, security 753, reliability 49, operations 217, experiments 65 |
 | Web tests | 421 Vitest; 13 Playwright against a mocked API under the production CSP (axe checks in light and dark, 360 px); 11 Playwright against the real API, worker and database |
 | Static checks | ruff, `mypy --strict`, ESLint (typescript-eslint strict, jsx-a11y), Prettier, bandit, pip-audit, npm audit, gitleaks |
 | CI (GitHub Actions, actions pinned by commit SHA) | lint, typecheck, tests with a PostgreSQL 17 service, slow tests, Python security, web checks and build, secret scan, Docker build with a compose smoke test, Playwright against the compose stack |
@@ -162,7 +162,8 @@ Why this project was chosen over ten others: [PROJECT_SELECTION](docs/research/P
 - **Security testing** ([SECURITY_TESTING](docs/security/SECURITY_TESTING.md),
   [issue register](docs/security/ISSUES.md)): every route against every role and API-key scope, cross-tenant id
   substitution, CSRF and Origin, headers, input and upload abuse, MFA and reset flows, webhook signatures, direct
-  RLS probes. 16 findings recorded: 12 fixed with regression tests, 3 accepted with reasons, 1 open (mitigated).
+  RLS probes, plus GitHub CodeQL. 17 findings recorded: 13 fixed with regression tests, 3 accepted with reasons,
+  1 open (mitigated).
 - **Reliability** ([RELIABILITY](docs/operations/RELIABILITY.md)): worker SIGKILL and SIGTERM mid-job, time
   limits, database connection loss and outage, disk full, corrupt artifacts, concurrent promotion; migration round
   trips, schema drift and constraint audits; tested backup and restore. RPO is the backup interval (24 h by

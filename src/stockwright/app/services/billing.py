@@ -298,6 +298,14 @@ class DuplicateSubscriptionError(EventRejectedError):
 CANCEL_ORPHANED_SUBSCRIPTION = "cancel_orphaned_subscription"
 
 
+def _loggable(value: object) -> str:
+    """A webhook value as a log field, with line breaks escaped and the length capped.
+
+    Payloads are signature-checked and JSON logs escape them; this keeps plain-text log mode safe too.
+    """
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")[:200]
+
+
 @dataclass(frozen=True, slots=True)
 class WebhookOutcome:
     status: str  # processed | duplicate | ignored | rejected
@@ -335,18 +343,20 @@ def handle_webhook(
             _queue_orphan_cancellation(db, exc.subscription_id, event["id"])
         logger.warning(
             "billing event for a deleted organization",
-            extra={"event_id": event["id"], "subscription_id": exc.subscription_id},
+            extra={"event_id": _loggable(event["id"]), "subscription_id": _loggable(exc.subscription_id)},
         )
     except DuplicateSubscriptionError as exc:
         outcome = WebhookOutcome("rejected", str(exc))
         _queue_orphan_cancellation(db, exc.subscription_id, event["id"])
         logger.warning(
             "billing event for a second live subscription; it is canceled",
-            extra={"event_id": event["id"], "subscription_id": exc.subscription_id},
+            extra={"event_id": _loggable(event["id"]), "subscription_id": _loggable(exc.subscription_id)},
         )
     except EventRejectedError as exc:
         outcome = WebhookOutcome("rejected", str(exc))
-        logger.warning("billing event rejected", extra={"event_id": event["id"], "reason": str(exc)})
+        logger.warning(
+            "billing event rejected", extra={"event_id": _loggable(event["id"]), "reason": _loggable(exc)}
+        )
     record.processed_at = now
     record.error = outcome.detail if outcome.status == "rejected" else None
     return outcome

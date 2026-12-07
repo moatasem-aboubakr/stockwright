@@ -26,12 +26,12 @@ audit, export, deletion and retention).
   touched once after every choice was fixed, Chronos-2's mean per-SKU scaled quantile loss (SQL) was 0.623 lower
   than seasonal naive [95 % CI 0.582, 0.665], with lower error on 90 % of SKUs. LightGBM was statistically tied
   with it.
-- **Engineering quality.** 1,884 Python tests (1,879 passed and 5 skipped in the final run; 94 % statement and
+- **Engineering quality.** 1,887 Python tests (1,882 passed and 5 skipped in the final run; 94 % statement and
   branch coverage), 421 web unit tests (88.7 % statement coverage), 13 browser tests against a mocked API and 11
   against the real stack, strict typing and linting, and a clean secret scan of the git history.
 - **Security.** Automated authorisation checks of every route against every role and key scope, cross-tenant
-  probes, abuse and input tests: 16 findings, 12 fixed with regression tests, 3 accepted, 1 open (Medium,
-  mitigated). No Critical or High finding is open.
+  probes, abuse and input tests, plus GitHub CodeQL: 17 findings, 13 fixed with regression tests, 3 accepted,
+  1 open (Medium, mitigated). No Critical or High finding is open.
 - **Measured performance and reliability.** Data-path fixes cut the weekly demand rebuild from 10.22 s to 0.96 s
   at 100,000 order lines; failure injection covered worker kills, timeouts, database outages, disk-full uploads,
   corrupt artifacts and races; backup and restore were exercised end to end.
@@ -39,10 +39,11 @@ audit, export, deletion and retention).
 **What was not demonstrated.** Three pre-registered hypotheses failed and are reported as such: the champion's
 80 % intervals over-cover (87.4 %), the calibrated policy did not fill more demand than a 4-week rule at the same
 average stock, and the promotion gate's single-look false-promotion rate on real losses (5 % to 14 % per tenant)
-is above its 5 % target. The system has never been deployed, its CI has run only after publication (section 25),
-and no external penetration test or legal review has taken place.
+is above its 5 % target. The system has never been deployed, and no external penetration test or legal review
+has taken place. Its CI is green on GitHub, including the Docker image build and browser tests against the compose
+stack (section 25).
 
-**Readiness score: 81.5 / 100** (section 31). **Recommendation: CONDITIONAL GO** for a controlled pilot in a staging
+**Readiness score: 81.6 / 100** (section 31). **Recommendation: CONDITIONAL GO** for a controlled pilot in a staging
 environment with test-mode billing and consenting design partners. A general paid launch needs the conditions in
 section 36 first.
 
@@ -261,12 +262,12 @@ candidates. **Uncalibrated versus calibrated** for the champions: raw LightGBM 8
 | Suite | Tests | What it covers |
 |---|---|---|
 | ML library | 423 | contracts, cleaning, metrics, statistics, models, calibration, backtest, leakage, decisions, gate |
-| Platform | 306 | auth flows, sessions, CSRF, MFA, orgs and roles, API keys, billing, export, deletion, retention, worker |
+| Platform | 307 | auth flows, sessions, CSRF, MFA, orgs and roles, API keys, billing, export, deletion, retention, worker |
 | Product | 73 | ingest pipeline, backtests, gate, forecasts, proposals, approval, monitoring, rollback, demo, scale |
 | Security | 753 | route-by-role matrix, cross-tenant probes, input and upload abuse, disclosure, RLS probes |
 | Reliability | 49 | worker kill and stop, time limits, database outage, storage errors, races, migrations, backups |
-| Operations | 216 | Docker and compose files, env documentation, CI workflow rules, backup scripts, docs links |
-| Experiments | 64 | pipeline smoke run, manifests and deviations, Kaggle packaging |
+| Operations | 217 | Docker and compose files, env documentation, CI workflow rules, backup scripts, docs links |
+| Experiments | 65 | pipeline smoke run, manifests and deviations, Kaggle packaging |
 | Web unit (Vitest) | 421 | components, API client, screens with a mocked API, chart logic |
 | Browser, mocked API | 13 | production build under the production CSP, axe in light and dark, 360 px, keyboard |
 | Browser, real stack | 11 | sign-up to approved and exported order, roles, data export, MFA, axe, screenshots |
@@ -296,8 +297,8 @@ confirmed by two independent reviewers; 8 more were rejected) and all 54 were fi
 ## 19. Severity classifications
 
 Security findings use a qualitative CVSS-style scale (attack vector, privileges, confidentiality, integrity,
-availability), as defined in the [issue register](docs/security/ISSUES.md). Distribution of the 16 security
-findings: **0 Critical, 0 High, 6 Medium, 6 Low, 4 Informational.** Non-security defects were rated by user impact
+availability), as defined in the [issue register](docs/security/ISSUES.md). Distribution of the 17 security
+findings: **0 Critical, 0 High, 6 Medium, 7 Low, 4 Informational.** Non-security defects were rated by user impact
 (High: wrong money or stock decisions, data loss, a broken release path; Medium: wrong figures or flows with a
 workaround; Low: cosmetic or rare).
 
@@ -321,7 +322,9 @@ revocation, MFA bypass and replay, reset tokens), authorisation (every route aga
 viewer, non-member, anonymous and both API-key scopes; id substitution across organisations; mass assignment),
 CSRF and Origin, CORS, security headers, input abuse (SQL injection probes, path traversal, formula injection,
 oversized and malformed uploads, NUL bytes, numeric edge values, ReDoS candidates), rate limits, webhook signatures
-and replay, and direct row-level-security probes as the application role.
+and replay, and direct row-level-security probes as the application role. After publication, GitHub CodeQL
+scanned the code on every push; its first run raised three log-injection alerts (fixed, SEC-17) and one false
+positive.
 
 ## 22. Implemented fixes
 
@@ -333,6 +336,7 @@ and replay, and direct row-level-security probes as the application role.
 | SEC-14 organisation deletion with only the slug (Medium) | password and second factor required |
 | SEC-15/16 Stripe re-subscription and second Checkout (Medium/Low) | subscription-identity rules; duplicate canceled |
 | SEC-02–05, 09 robustness and disclosure (Low/Info) | non-ASCII and NUL handling, secrets out of start-up output, SQL out of job errors, linear redaction |
+| SEC-17 webhook values in plain-text logs (Low, CodeQL) | line breaks escaped and length capped in log fields |
 | SEC-08 synchronous proposals (Medium, open) | per-organisation rate limit (mitigation); job conversion pending |
 
 ## 23. Important modified files
@@ -382,7 +386,7 @@ Final runs on 7 December 2026 (after the last code change):
 
 | Check | Result |
 |---|---|
-| `pytest tests` | 1,879 passed, 5 skipped (live-server security tests that need a running instance), 0 failed; 155 s |
+| `pytest tests` | 1,882 passed, 5 skipped (live-server security tests that need a running instance), 0 failed; 186 s |
 | `vitest run` | 421 passed (31 files) |
 | Playwright, mocked API, production CSP | 13 passed |
 | Playwright, real API, worker and database (`make e2e-fullstack`) | 7 passed; the 4 screenshot specs passed in `make screenshots` |
@@ -392,16 +396,22 @@ Final runs on 7 December 2026 (after the last code change):
 
 Two intermittent fixture set-up errors appeared once each in earlier combined runs under heavy machine load; they
 did not recur in three later runs of the affected suites, two of them full runs, and their root cause was not
-identified (section 32). GitHub Actions results
-are reported after publication in the repository's Actions tab; the workflow defines lint, typecheck, tests with a
-PostgreSQL 17 service, slow tests, Python security, web checks, secret scan, a Docker build with a compose smoke
-test, and Playwright against the compose stack.
+identified (section 32).
+
+**GitHub Actions** ([Actions tab](https://github.com/moatasem-aboubakr/stockwright/actions)): green on `main`
+after publication. All jobs passed: lint, `mypy --strict`, pytest with coverage against a PostgreSQL 17 service,
+pip-audit and bandit, web checks and build, gitleaks, the Docker BuildKit image build with a compose smoke test,
+and Playwright against the compose stack; the slow statistical tests run on the weekly schedule. The first runs
+on Linux failed and were fixed: `ps` truncated process listings to 80 columns when piped (three reliability
+tests), and uv wrapped exported requirement annotations in colour codes under the CI's forced colour, which would
+also have broken the Kaggle bundle (`kaggle/build.py` now exports with `--color never`). CodeQL runs on every push
+(section 21).
 
 ## 26. Test coverage metrics
 
 | Scope | Coverage |
 |---|---|
-| Python, `src/stockwright` (statements and branches, `pytest --cov`) | **94 %** (9,848 statements, 1,866 branches) |
+| Python, `src/stockwright` (statements and branches, `pytest --cov`) | **94 %** (9,850 statements, 1,866 branches) |
 | ML library / security / services / API / worker | 95 % / 100 % / 94 % / 98 % / 86 % |
 | Web, `web/src` (`npm run test:coverage`, V8) | statements 88.71 %, branches 79.88 %, functions 88.16 %, lines 90.96 % |
 
@@ -410,7 +420,7 @@ test, and Playwright against the compose stack.
 Every fixed security finding has a regression test that fails on the earlier code; the security suite (753 tests)
 and the platform suite run in every CI build. Final static results: bandit reported no medium or high issue;
 pip-audit found no known vulnerability in the locked runtime dependencies; npm audit found 0 vulnerabilities;
-gitleaks found no leak in the git history. The open finding SEC-08 is covered by a rate-limit regression test.
+gitleaks found no leak in the git history; CodeQL's alerts were resolved (SEC-17 and one false positive). The open finding SEC-08 is covered by a rate-limit regression test.
 
 ## 28. UI/UX improvements and screenshots
 
@@ -466,9 +476,9 @@ Scores are 0–100 against what a commercial launch would need, not against a po
 | Accessibility | 2 % | 80 | 1.60 |
 | SaaS business functionality | 3 % | 80 | 2.40 |
 | Privacy | 2 % | 80 | 1.60 |
-| Deployment readiness | 3 % | 65 | 1.95 |
+| Deployment readiness | 3 % | 70 | 2.10 |
 | Maintainability | 4 % | 85 | 3.40 |
-| **Overall** | **100 %** | | **81.5** |
+| **Overall** | **100 %** | | **81.6** |
 
 Evidence and the reasons each score is not higher:
 
@@ -480,8 +490,8 @@ Evidence and the reasons each score is not higher:
   deviations, a confirmation window touched once, bootstrap intervals, Holm-corrected tests, ablations, a
   reproducible manifest. Not higher: one public dataset with simulated costs; the A/A design (per-SKU arm swaps)
   is not an exact null; two leakage-type defects were found late, though before the reported run.
-- **Security (80).** Achieved: exhaustive authorisation matrix, RLS probes, abuse tests, 12 fixes with regression
-  tests, no open Critical or High finding. Not higher: SEC-08 open; no external penetration test; TOTP only (no
+- **Security (80).** Achieved: exhaustive authorisation matrix, RLS probes, abuse tests, CodeQL, 13 fixes with
+  regression tests, no open Critical or High finding. Not higher: SEC-08 open; no external penetration test; TOTP only (no
   WebAuthn); no WAF or bot protection beyond rate limits.
 - **Functionality (85).** Achieved: every PRD workflow end to end, verified by a real-stack browser journey. Not
   higher: proposals are synchronous; no connectors (CSV and API ingest only, by decision).
@@ -494,15 +504,15 @@ Evidence and the reasons each score is not higher:
 - **Reliability (80).** Failure injection and tested backup and restore. Not higher: RPO 24 h, no point-in-time
   recovery, rollback latency unmeasured.
 - **Database integrity (90).** Constraints, composite keys, round-trip migrations, drift and integrity checks.
-- **Testing quality (88).** 1,884 + 421 + 24 browser tests, 94 % and 89 % coverage, revert-checked regression
+- **Testing quality (88).** 1,887 + 421 + 24 browser tests, 94 % and 89 % coverage, revert-checked regression
   tests. Not higher: two unexplained intermittent set-up errors; worker coverage 86 %.
 - **UI/UX (82).** Professional, honest, explained. Not higher: no usability study with merchants.
 - **Accessibility (80).** Automated axe, keyboard and 360 px checks. Not higher: no screen-reader or manual audit.
 - **SaaS business functionality (80).** Plans, entitlements, metering, Checkout, Portal, verified webhooks. Not
   higher: Stripe only in test mode against fakes; refunds manual.
 - **Privacy (80).** Review, retention, export and deletion. Not higher: no legal review or processing agreements.
-- **Deployment readiness (65).** Image, compose, CI, runbook. Not higher: never deployed; the compose stack and the
-  BuildKit image build run only in CI.
+- **Deployment readiness (70).** Image, compose, runbook; the BuildKit image build, a compose smoke test and
+  browser tests against the compose stack pass in CI. Not higher: never deployed; no staging environment.
 - **Maintainability (85).** ADRs, contract docs, tests, typed code; the documentation set is large to keep current.
 
 ### Release gates
@@ -512,14 +522,14 @@ Evidence and the reasons each score is not higher:
 | No unresolved Critical or High security or correctness issue | met for security; the gate's oversize (H4) is an open Medium correctness issue |
 | Critical user journeys pass | met (real-stack journey from sign-up to an approved, exported order) |
 | Critical automated tests pass | met |
-| Production builds succeed | web build met locally; Docker BuildKit build verified only by CI |
+| Production builds succeed | met (web build locally and in CI; Docker BuildKit image build and compose stack in CI) |
 | AI/ML evaluation reproducible | met (one commit, seeds, config hash, manifest) |
 | Authentication and authorisation enforced | met (route-by-role matrix) |
 | Tenant isolation verified | met (RLS probes, id substitution on every route) |
 | Sensitive data and credentials protected | met (hashing, encryption, no secrets in logs, clean secret scan) |
 | Database operations preserve integrity | met |
 | Meaningful security testing | met internally; no external test |
-| Deployment, monitoring, backup, recovery addressed | partly: documented and tested locally, never deployed, alerts defined but not wired |
+| Deployment, monitoring, backup, recovery addressed | partly: compose stack verified in CI, backup and restore tested locally, never deployed, alerts defined but not wired |
 | Known limitations documented and acceptable | documented; acceptable for a pilot, not for a paid launch |
 | No unfinished production-critical functionality | not met for a paid launch (gate size, synchronous proposals) |
 
@@ -530,7 +540,7 @@ Evidence and the reasons each score is not higher:
 | Promotion gate oversized at a single look on real losses (H4) | Medium | open; mitigated by admin approval and low lineage rate |
 | Proposals computed in the request (SEC-08) | Medium | open; rate-limited per organisation |
 | No demonstrated fill-rate gain over a 4-week rule (H1) | Product risk | reported; re-measured per tenant |
-| Never deployed; CI first runs on publication | Delivery | open |
+| Never deployed; no staging environment | Delivery | open |
 | No external penetration test, no legal privacy review | Assurance | open |
 | RPO 24 h, no point-in-time recovery | Medium | accepted for a pilot |
 | Two intermittent test set-up errors, cause unknown | Low | open |
@@ -543,7 +553,10 @@ Evidence and the reasons each score is not higher:
 - Provision a managed PostgreSQL 17 with point-in-time recovery and off-site encrypted backups.
 - Create Stripe products and prices; switch to live keys only after a legal and tax review.
 - Configure an SMTP provider with SPF, DKIM and DMARC.
-- Enable GitHub branch protection and private security advisories on the repository.
+- Enable GitHub branch protection and private security advisories on the repository (Dependabot alerts and the
+  dependency graph are enabled).
+- Review the open Dependabot pull requests; several are major-version upgrades (TypeScript, Vite, React Router,
+  PostgreSQL 19, statsforecast) and none was merged, because the published experiment ran on the locked versions.
 - Commission an external penetration test and a privacy review before real merchant data.
 - Optional: sign in to Kaggle to re-run the protocol there (`kaggle/` packaging).
 
@@ -578,7 +591,8 @@ mode and design partners who consent to their data being used: its critical jour
 authorisation and tenant isolation are verified, its evaluation is reproducible, and no Critical or High security
 issue is open. It is **not** ready for a general paid launch. The conditions for GO are:
 
-1. GitHub Actions green on the release commit, including the Docker build and compose-based browser tests.
+1. GitHub Actions green on the release commit, including the Docker build and compose-based browser tests (met on
+   the current `main`; keep it met for the release commit).
 2. The promotion gate re-sized and its A/A false-promotion rate at or below 5 %.
 3. Proposal creation moved into a job before onboarding catalogues above 1,000 SKUs.
 4. A staging deployment with TLS, point-in-time recovery, off-site backups, wired alerts and a restore drill.
