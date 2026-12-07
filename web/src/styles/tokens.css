@@ -1,0 +1,233 @@
+/*
+ * Stockwright design tokens: the only place raw colours, sizes and durations are defined.
+ * Components reference these custom properties; nothing else hardcodes a colour.
+ *
+ * Colour roles are verified for WCAG 2.2 AA in both themes by src/styles/tokens.test.ts:
+ *   text roles >= 4.5:1 on every surface they are used on, control boundaries / focus ring / chart marks
+ *   >= 3:1 (1.4.11 non-text contrast). Keep colours as 6-digit hex so the test can read them.
+ *
+ * Themes: light by default; dark follows prefers-color-scheme unless the user picked a theme, which sets
+ * data-theme="light" | "dark" on <html>. The two dark blocks below must stay identical (the test checks).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --sw-color-canvas: #f4f5f7;
+  --sw-color-surface: #ffffff;
+  --sw-color-surface-sunken: #eceef2;
+  --sw-color-surface-hover: #eef0f4;
+  --sw-color-border: #dadee5;
+  --sw-color-border-strong: #7f8794;
+
+  /* Text */
+  --sw-color-text: #161a20;
+  --sw-color-text-muted: #545c68;
+  --sw-color-text-inverse: #ffffff;
+
+  /* The one accent: links, focus, selection, primary actions */
+  --sw-color-accent: #1d55c0;
+  --sw-color-accent-hover: #17479f;
+  --sw-color-accent-fill: #1d55c0;
+  --sw-color-on-accent: #ffffff;
+  --sw-color-accent-soft: #e8eefa;
+  --sw-color-focus: #1d55c0;
+
+  /* Semantic status: text colour and a soft background to pair it with */
+  --sw-color-success: #17633a;
+  --sw-color-success-soft: #e4f2e9;
+  --sw-color-warning: #7d5000;
+  --sw-color-warning-soft: #fbf0d8;
+  --sw-color-danger: #b0241c;
+  --sw-color-danger-soft: #fcebea;
+  --sw-color-danger-fill: #b0241c;
+  --sw-color-danger-hover: #921d17;
+  --sw-color-on-danger: #ffffff;
+  --sw-color-info: #1d55c0;
+  --sw-color-info-soft: #e8eefa;
+
+  /* Charts: interval bands are drawn outer (widest) first, then inner, then the median line */
+  --sw-chart-actual: #161a20;
+  --sw-chart-median: #1d55c0;
+  --sw-chart-band-inner: #b3c8ef;
+  --sw-chart-band-outer: #dbe5f7;
+  --sw-chart-reference: #6a7280;
+  --sw-chart-grid: #e3e6eb;
+  --sw-chart-axis: #545c68;
+  --sw-chart-series-1: #1d55c0;
+  --sw-chart-series-2: #a8520c;
+  --sw-chart-series-3: #2a7448;
+  --sw-chart-series-4: #7346ad;
+  --sw-chart-breach: #b0241c;
+
+  /* Effects (not colour roles; excluded from contrast checks) */
+  --sw-overlay: rgb(14 17 22 / 0.45);
+  --sw-shadow-sm: 0 1px 2px rgb(14 17 22 / 0.06);
+  --sw-shadow-md: 0 2px 8px rgb(14 17 22 / 0.08), 0 1px 2px rgb(14 17 22 / 0.06);
+  --sw-shadow-lg: 0 16px 40px rgb(14 17 22 / 0.18), 0 2px 6px rgb(14 17 22 / 0.08);
+
+  /* Typography */
+  --sw-font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --sw-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sw-text-xs: 0.75rem;
+  --sw-text-sm: 0.8125rem;
+  --sw-text-md: 0.875rem;
+  --sw-text-base: 1rem;
+  --sw-text-lg: 1.125rem;
+  --sw-text-xl: 1.25rem;
+  --sw-text-2xl: 1.5rem;
+  --sw-text-3xl: 1.875rem;
+  --sw-leading-tight: 1.25;
+  --sw-leading-normal: 1.5;
+  --sw-weight-regular: 400;
+  --sw-weight-medium: 500;
+  --sw-weight-semibold: 600;
+  --sw-tracking-caps: 0.04em;
+
+  /* Spacing (4px grid) */
+  --sw-space-0-5: 0.125rem;
+  --sw-space-1: 0.25rem;
+  --sw-space-2: 0.5rem;
+  --sw-space-3: 0.75rem;
+  --sw-space-4: 1rem;
+  --sw-space-5: 1.25rem;
+  --sw-space-6: 1.5rem;
+  --sw-space-8: 2rem;
+  --sw-space-10: 2.5rem;
+  --sw-space-12: 3rem;
+  --sw-space-16: 4rem;
+
+  /* Shape */
+  --sw-radius-sm: 4px;
+  --sw-radius-md: 6px;
+  --sw-radius-lg: 10px;
+  --sw-radius-full: 999px;
+  --sw-border-width: 1px;
+  --sw-focus-width: 2px;
+  --sw-focus-offset: 2px;
+
+  /* Sizing (controls are at least 24px for WCAG 2.5.8; 36px by default) */
+  --sw-control-height: 2.25rem;
+  --sw-control-height-sm: 1.75rem;
+  --sw-layout-topbar: 3.25rem;
+  --sw-layout-sidebar: 14.5rem;
+  --sw-layout-content: 80rem;
+  --sw-layout-narrow: 26rem;
+
+  /* Layering and motion */
+  --sw-z-sticky: 10;
+  --sw-z-popover: 50;
+  --sw-z-dialog: 100;
+  --sw-z-toast: 200;
+  --sw-duration-fast: 120ms;
+  --sw-duration-normal: 200ms;
+  --sw-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --sw-color-canvas: #0e1014;
+    --sw-color-surface: #161a20;
+    --sw-color-surface-sunken: #0b0d10;
+    --sw-color-surface-hover: #1e232b;
+    --sw-color-border: #2b313a;
+    --sw-color-border-strong: #6f7886;
+
+    --sw-color-text: #e7eaef;
+    --sw-color-text-muted: #a3abb7;
+    --sw-color-text-inverse: #0e1014;
+
+    --sw-color-accent: #85adff;
+    --sw-color-accent-hover: #a8c4ff;
+    --sw-color-accent-fill: #85adff;
+    --sw-color-on-accent: #0a1430;
+    --sw-color-accent-soft: #1b2742;
+    --sw-color-focus: #85adff;
+
+    --sw-color-success: #72d09a;
+    --sw-color-success-soft: #13281c;
+    --sw-color-warning: #e9bb4f;
+    --sw-color-warning-soft: #2c2310;
+    --sw-color-danger: #ff8f85;
+    --sw-color-danger-soft: #331816;
+    --sw-color-danger-fill: #f47a6f;
+    --sw-color-danger-hover: #ff9b91;
+    --sw-color-on-danger: #1c0705;
+    --sw-color-info: #85adff;
+    --sw-color-info-soft: #1b2742;
+
+    --sw-chart-actual: #e7eaef;
+    --sw-chart-median: #85adff;
+    --sw-chart-band-inner: #2d4675;
+    --sw-chart-band-outer: #1e2b46;
+    --sw-chart-reference: #8d96a3;
+    --sw-chart-grid: #262b33;
+    --sw-chart-axis: #a3abb7;
+    --sw-chart-series-1: #85adff;
+    --sw-chart-series-2: #f0a660;
+    --sw-chart-series-3: #72d09a;
+    --sw-chart-series-4: #c4a3ff;
+    --sw-chart-breach: #ff8f85;
+
+    --sw-overlay: rgb(0 0 0 / 0.6);
+    --sw-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --sw-shadow-md: 0 2px 8px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
+    --sw-shadow-lg: 0 16px 40px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --sw-color-canvas: #0e1014;
+  --sw-color-surface: #161a20;
+  --sw-color-surface-sunken: #0b0d10;
+  --sw-color-surface-hover: #1e232b;
+  --sw-color-border: #2b313a;
+  --sw-color-border-strong: #6f7886;
+
+  --sw-color-text: #e7eaef;
+  --sw-color-text-muted: #a3abb7;
+  --sw-color-text-inverse: #0e1014;
+
+  --sw-color-accent: #85adff;
+  --sw-color-accent-hover: #a8c4ff;
+  --sw-color-accent-fill: #85adff;
+  --sw-color-on-accent: #0a1430;
+  --sw-color-accent-soft: #1b2742;
+  --sw-color-focus: #85adff;
+
+  --sw-color-success: #72d09a;
+  --sw-color-success-soft: #13281c;
+  --sw-color-warning: #e9bb4f;
+  --sw-color-warning-soft: #2c2310;
+  --sw-color-danger: #ff8f85;
+  --sw-color-danger-soft: #331816;
+  --sw-color-danger-fill: #f47a6f;
+  --sw-color-danger-hover: #ff9b91;
+  --sw-color-on-danger: #1c0705;
+  --sw-color-info: #85adff;
+  --sw-color-info-soft: #1b2742;
+
+  --sw-chart-actual: #e7eaef;
+  --sw-chart-median: #85adff;
+  --sw-chart-band-inner: #2d4675;
+  --sw-chart-band-outer: #1e2b46;
+  --sw-chart-reference: #8d96a3;
+  --sw-chart-grid: #262b33;
+  --sw-chart-axis: #a3abb7;
+  --sw-chart-series-1: #85adff;
+  --sw-chart-series-2: #f0a660;
+  --sw-chart-series-3: #72d09a;
+  --sw-chart-series-4: #c4a3ff;
+  --sw-chart-breach: #ff8f85;
+
+  --sw-overlay: rgb(0 0 0 / 0.6);
+  --sw-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --sw-shadow-md: 0 2px 8px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
+  --sw-shadow-lg: 0 16px 40px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
+}

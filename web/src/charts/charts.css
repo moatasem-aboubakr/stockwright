@@ -1,0 +1,379 @@
+/* Chart primitives. Colours come only from the --sw-chart-* tokens. */
+
+.sw-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sw-space-2);
+  margin: 0;
+}
+
+.sw-chart__caption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sw-space-0-5);
+}
+
+.sw-chart__title {
+  font-weight: var(--sw-weight-semibold);
+}
+
+.sw-chart__summary {
+  font-size: var(--sw-text-sm);
+  color: var(--sw-color-text-muted);
+}
+
+.sw-chart__canvas {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+.sw-chart__svg {
+  display: block;
+  max-width: none;
+  font-family: var(--sw-font-sans);
+}
+
+.sw-chart__table > summary {
+  width: fit-content;
+  padding: var(--sw-space-1) 0;
+  color: var(--sw-color-accent);
+  cursor: pointer;
+}
+
+.sw-chart__table[open] > summary {
+  margin-bottom: var(--sw-space-2);
+}
+
+/* Axes */
+
+.sw-axis__domain,
+.sw-axis__tick {
+  stroke: var(--sw-chart-axis);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.sw-axis__grid {
+  stroke: var(--sw-chart-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.sw-axis__label {
+  fill: var(--sw-chart-axis);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sw-axis__title {
+  fill: var(--sw-chart-axis);
+  font-size: 0.6875rem;
+  font-weight: var(--sw-weight-medium);
+}
+
+/* Marks: fills for areas and points, strokes for lines. */
+
+.sw-mark-fill--band-outer {
+  fill: var(--sw-chart-band-outer);
+}
+
+.sw-mark-fill--band-inner {
+  fill: var(--sw-chart-band-inner);
+}
+
+/* The narrowest (50%) band: the median hue, translucent over the 80% band, so the three nested bands
+   step from light to dark in one hue. */
+.sw-mark-fill--band-core {
+  fill: var(--sw-chart-median);
+  fill-opacity: 0.4;
+}
+
+.sw-mark-fill--actual {
+  fill: var(--sw-chart-actual);
+}
+
+.sw-mark-fill--median {
+  fill: var(--sw-chart-median);
+}
+
+.sw-mark-fill--reference {
+  fill: var(--sw-chart-reference);
+}
+
+.sw-mark-fill--breach {
+  fill: var(--sw-chart-breach);
+}
+
+.sw-mark-fill--series-1 {
+  fill: var(--sw-chart-series-1);
+}
+
+.sw-mark-fill--series-2 {
+  fill: var(--sw-chart-series-2);
+}
+
+.sw-mark-fill--series-3 {
+  fill: var(--sw-chart-series-3);
+}
+
+.sw-mark-fill--series-4 {
+  fill: var(--sw-chart-series-4);
+}
+
+[class*="sw-mark-stroke--"] {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.sw-mark-stroke--actual {
+  stroke: var(--sw-chart-actual);
+}
+
+.sw-mark-stroke--median {
+  stroke: var(--sw-chart-median);
+}
+
+.sw-mark-stroke--reference {
+  stroke: var(--sw-chart-reference);
+}
+
+.sw-mark-stroke--breach {
+  stroke: var(--sw-chart-breach);
+}
+
+.sw-mark-stroke--band-inner {
+  stroke: var(--sw-chart-band-inner);
+}
+
+.sw-mark-stroke--band-outer {
+  stroke: var(--sw-chart-band-outer);
+}
+
+.sw-mark-stroke--series-1 {
+  stroke: var(--sw-chart-series-1);
+}
+
+.sw-mark-stroke--series-2 {
+  stroke: var(--sw-chart-series-2);
+}
+
+.sw-mark-stroke--series-3 {
+  stroke: var(--sw-chart-series-3);
+}
+
+.sw-mark-stroke--series-4 {
+  stroke: var(--sw-chart-series-4);
+}
+
+.sw-mark--dashed {
+  stroke-dasharray: 4 3;
+}
+
+/* Legend */
+
+.sw-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sw-space-1) var(--sw-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sw-text-sm);
+  color: var(--sw-color-text-muted);
+}
+
+.sw-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sw-space-2);
+}
+
+/* Tooltip */
+
+.sw-chart-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--sw-z-popover);
+  pointer-events: none;
+}
+
+.sw-chart-tooltip__box {
+  min-width: 9rem;
+  margin: var(--sw-space-2) 0 0 var(--sw-space-3);
+  padding: var(--sw-space-2) var(--sw-space-3);
+  border: var(--sw-border-width) solid var(--sw-color-border);
+  border-radius: var(--sw-radius-md);
+  background: var(--sw-color-surface);
+  box-shadow: var(--sw-shadow-md);
+  font-size: var(--sw-text-sm);
+}
+
+.sw-chart-tooltip--flip .sw-chart-tooltip__box {
+  margin-left: 0;
+  transform: translateX(calc(-100% - var(--sw-space-3)));
+}
+
+.sw-chart-tooltip__rows {
+  display: grid;
+  gap: var(--sw-space-0-5);
+  margin: 0;
+}
+
+.sw-chart-tooltip__rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sw-space-4);
+}
+
+.sw-chart-tooltip__rows dt {
+  color: var(--sw-color-text-muted);
+}
+
+.sw-chart-tooltip__rows dd {
+  margin: 0;
+  font-weight: var(--sw-weight-medium);
+}
+
+@media (forced-colors: active) {
+  [class*="sw-mark-stroke--"] {
+    stroke: CanvasText;
+  }
+
+  .sw-mark-fill--band-outer,
+  .sw-mark-fill--band-inner,
+  .sw-mark-fill--band-core {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+}
+
+/* Interactive points (ChartPoint): a large transparent hit area, a focus ring, a 2px surface halo so
+   overlapping marks stay distinguishable. */
+
+.sw-chart-point {
+  cursor: default;
+  outline: none;
+}
+
+.sw-chart-point__hit {
+  fill: transparent;
+}
+
+.sw-chart-point__ring {
+  fill: none;
+  stroke: var(--sw-color-focus);
+  stroke-width: var(--sw-focus-width);
+  opacity: 0;
+}
+
+.sw-chart-point:focus-visible .sw-chart-point__ring,
+.sw-chart-point--active .sw-chart-point__ring {
+  opacity: 1;
+}
+
+.sw-chart-point__mark {
+  stroke: var(--sw-color-surface);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+
+/* Hover layer and crosshair */
+
+.sw-chart-hover {
+  fill: transparent;
+}
+
+.sw-chart-crosshair {
+  stroke: var(--sw-chart-axis);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  pointer-events: none;
+}
+
+/* Reference lines (nominal coverage, targets) and their direct labels */
+
+.sw-chart-reference-line {
+  stroke: var(--sw-chart-reference);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.sw-chart-label {
+  fill: var(--sw-color-text-muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sw-chart-label--strong {
+  fill: var(--sw-color-text);
+  font-weight: var(--sw-weight-semibold);
+}
+
+/* Weeks the shop was closed (no order line at all): a faint full-height band plus a marker on the
+   baseline in the reference colour, which carries the 3:1 contrast (WCAG 1.4.11). */
+
+.sw-chart-closed {
+  fill: var(--sw-chart-reference);
+  fill-opacity: 0.12;
+}
+
+.sw-chart-closed-marker {
+  fill: var(--sw-chart-reference);
+}
+
+/* Bars: thin marks with a 2px surface gap between neighbours. */
+
+.sw-chart-bar {
+  fill: var(--sw-chart-series-1);
+}
+
+.sw-chart-bar--active {
+  fill: var(--sw-chart-median);
+  stroke: var(--sw-color-text);
+  stroke-width: 1;
+}
+
+/* Sparklines in table cells */
+
+.sw-sparkline {
+  display: block;
+  overflow: visible;
+}
+
+.sw-sparkline__line {
+  fill: none;
+  stroke: var(--sw-chart-series-1);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.sw-sparkline__area {
+  fill: var(--sw-chart-band-outer);
+}
+
+@media (forced-colors: active) {
+  .sw-chart-point__mark,
+  .sw-chart-bar,
+  .sw-sparkline__line {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+
+  .sw-sparkline__line {
+    fill: none;
+    stroke: CanvasText;
+  }
+
+  .sw-chart-point__ring {
+    stroke: Highlight;
+  }
+
+  .sw-chart-closed {
+    fill: GrayText;
+    opacity: 0.3;
+  }
+}

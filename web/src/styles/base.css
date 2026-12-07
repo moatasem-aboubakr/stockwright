@@ -1,0 +1,149 @@
+/* Element defaults and a few global utilities. Everything else lives in component CSS. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--sw-color-canvas);
+  color: var(--sw-color-text);
+  font-family: var(--sw-font-sans);
+  font-size: var(--sw-text-md);
+  line-height: var(--sw-leading-normal);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body.sw-scroll-locked {
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: var(--sw-leading-tight);
+  font-weight: var(--sw-weight-semibold);
+}
+
+h1 {
+  font-size: var(--sw-text-2xl);
+}
+
+h2 {
+  font-size: var(--sw-text-lg);
+}
+
+h3 {
+  font-size: var(--sw-text-base);
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--sw-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+a:hover {
+  color: var(--sw-color-accent-hover);
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--sw-font-mono);
+  font-size: 0.95em;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+/* One visible focus indicator for every focusable element (WCAG 2.4.7 / 2.4.11). */
+:focus-visible {
+  outline: var(--sw-focus-width) solid var(--sw-color-focus);
+  outline-offset: var(--sw-focus-offset);
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Elements focused programmatically for screen-reader context (main region, headings) show no ring. */
+[tabindex="-1"]:focus {
+  outline: none;
+}
+
+::selection {
+  background: var(--sw-color-accent-soft);
+  color: var(--sw-color-text);
+}
+
+.sw-visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.sw-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.sw-mono {
+  font-family: var(--sw-font-mono);
+}
+
+.sw-muted {
+  color: var(--sw-color-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+}
