@@ -150,6 +150,10 @@ def export_requirements(*, tsfm: bool) -> str:
     argv = [
         uv_executable(),
         "export",
+        # CI runners force colour (FORCE_COLOR, CLICOLOR_FORCE); coloured "# via" lines would end up in the
+        # requirements file, where pip cannot parse them.
+        "--color",
+        "never",
         "--frozen",
         "--format",
         "requirements-txt",

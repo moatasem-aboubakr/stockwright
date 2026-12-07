@@ -252,3 +252,16 @@ def test_torch_index_follows_the_driver() -> None:
     assert kernel_runner.torch_indexes(None, indexes) == []
     assert kernel_runner.torch_indexes(575, indexes) == ["cu128", "cu126"]
     assert kernel_runner.torch_indexes(590, indexes) == ["cu130", "cu128", "cu126"]
+
+
+def test_requirements_stay_plain_text_when_the_environment_forces_colour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub Actions forces colour; uv then wrapped every "# via" annotation in ANSI escapes."""
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setenv("CLICOLOR_FORCE", "1")
+    text = kaggle_build.export_requirements(tsfm=False)
+    assert "\x1b" not in text
+    entries = kaggle_build.split_requirements(text)
+    assert entries
+    assert [e for e in entries if not ("==" in e[0] and any("--hash=sha256:" in ln for ln in e))] == []
