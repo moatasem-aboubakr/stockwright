@@ -244,9 +244,30 @@ def config_deviations(document: Mapping[str, Any]) -> list[Deviation]:
       ``description``) gets a ``protocol_override`` deviation listing every differing path;
     - LightGBM models trained with ``num_threads`` other than 1 get a ``parameter_note``: PREREGISTRATION D4
       records ``num_threads = 1``, and LightGBM's ``deterministic`` flag only guarantees identical models for
-      the same thread count.
+      the same thread count;
+    - a non-zero ``decisions.autocorrelation_shrinkage`` gets a ``method`` deviation: frozen §7 uses the SKU's
+      lag-1 autocorrelation, and the shrinkage pulls it towards 0 (PREREGISTRATION D7, closed by D13).
     """
     deviations: list[Deviation] = []
+    decisions = document.get("decisions")
+    shrinkage = decisions.get("autocorrelation_shrinkage") if isinstance(decisions, Mapping) else None
+    if isinstance(shrinkage, int | float) and not isinstance(shrinkage, bool) and shrinkage != 0:
+        deviations.append(
+            Deviation(
+                id="copula_autocorrelation_shrinkage",
+                kind="method",
+                section="7 (D7, D13)",
+                description=(
+                    "The Gaussian copula's lag-1 autocorrelation is the SKU's sample estimate before the "
+                    f"origin multiplied by k / (k + {shrinkage:g}), where k is the number of weeks with "
+                    "positive demand, instead of the plain sample estimate. It pulls rho towards 0 for "
+                    "intermittent SKUs, which narrows multi-week protection-demand distributions and lowers "
+                    "high-service order-up-to levels where the true rho is positive (decision replay, H1)."
+                ),
+                expected="sample lag-1 autocorrelation (shrinkage 0)",
+                observed=f"shrunk by k / (k + {shrinkage:g})",
+            )
+        )
     if document.get("mode") == "smoke":
         deviations.append(
             Deviation(

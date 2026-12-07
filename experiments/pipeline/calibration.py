@@ -43,7 +43,8 @@ def calibrate_unit(raw: pd.DataFrame, config: ExperimentConfig) -> pd.DataFrame:
                 continue
             calibrator = Calibrator(variant, LEVELS, bt.min_bin_size, bt.tracking_step).fit(residuals)
             classes = dict(zip(current["sku"], current["cls"], strict=True))
-            pieces.append(calibrator.apply(current, classes).assign(variant=variant))
+            scales = dict(zip(current["sku"], current["scale"], strict=True))
+            pieces.append(calibrator.apply(current, classes, scales).assign(variant=variant))
     return pd.concat(pieces, ignore_index=True)
 
 

@@ -11,6 +11,11 @@ stock. Raw quantile models (gradient boosting, foundation models) are often misc
 - A model-agnostic calibration layer. For each quantile level and bin (Syntetos-Boylan class × horizon), it adds
   the finite-sample conformal quantile of past residuals `y − q̂`. The residuals come only from origins whose
   targets were already observed.
+- Residuals are normalised by the SKU's scale at the origin (mean absolute one-step naive error) before the
+  quantile is taken, and the offset is multiplied back by the SKU's scale when applied (normalised conformal).
+  *Amended 2026-12-07:* the first implementation pooled residuals in demand units, so a bin mixing slow and
+  fast sellers gave a SKU selling a few units a week the spikes of SKUs selling hundreds (orders many times
+  too large) and gave fast lumpy SKUs intervals that were too narrow, while pooled coverage still looked nominal.
 - Small bins fall back to coarser bins.
 - An online quantile-tracking variant adapts to drift.
 - The variant is chosen on development origins only.
@@ -21,5 +26,7 @@ stock. Raw quantile models (gradient boosting, foundation models) are often misc
 
 ## Consequences
 - Every model in the ladder produces a calibrated predictive distribution through the same code.
+- The guarantee is marginal over the bin: normalising by scale makes SKUs of different volume comparable but does
+  not make coverage hold per SKU. A bin that falls back to a coarser bin still pools demand classes.
 - Exchangeability does not hold for time series, so coverage is measured, not assumed. It is monitored after
   go-live and triggers rollback when it breaks.

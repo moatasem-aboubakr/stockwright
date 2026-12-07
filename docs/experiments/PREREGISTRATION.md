@@ -386,3 +386,50 @@ checks (entry D1).
 - *Expected impact:* Chronos-Bolt's uncalibrated (`none`) 90/95/98 % coverage reflects the extrapolation rule as
   much as the model. The calibrated variants adjust every level. The uncalibrated miss that H2 reports for
   `chronos2` uses native endpoints for the 80 % and 98 % intervals and interpolated ones for 95 %.
+
+### 2026-12-07: calibration residuals normalised by SKU scale (before the full experiment runs)
+
+The full runs on Kaggle had not started. The local smoke runs under `experiments/runs/` (30 to 100 SKUs) used the
+earlier, unnormalised calibration and are superseded.
+
+**D12. Conformal offsets on residuals normalised by the SKU's scale (§4, §6).**
+
+- *Frozen text:* `global` and `mondrian` are "per-level split conformal" pooled over all SKUs and horizons or per
+  class × horizon bin; point models get "empirical residual quantiles per calibration bin".
+- *Implemented (`ml.calibration`):* the residual of each row is divided by the SKU's scale at that row's origin,
+  the §5 metric scale (mean absolute one-step naive error before the origin; a missing or zero scale counts as
+  1). The conformal quantile of these normalised residuals is taken per bin as in D5, and a forecast's offset is
+  that quantile multiplied by the SKU's scale at the forecast origin (normalised conformal prediction, Lei et al.,
+  2018, §5.2). Bins, ranks, fallbacks and the `tracking` update are unchanged (the tracking step uses the bin's
+  mean absolute normalised residual).
+- *Reason:* the bins say nothing about volume. Offsets in demand units gave a SKU selling a few units a week the
+  residual quantiles of SKUs selling hundreds in the same bin, and the reverse. On synthetic panels (moving
+  average, `mondrian`, R = 1, target 0.95) this made order-up-to levels of low-volume lumpy SKUs 10 to 18 times
+  the level implied by the data-generating process and those of high-volume lumpy SKUs about 0.5 to 0.75 times
+  it, while pooled coverage stayed near nominal. Per volume group, held-out 80 % coverage ranged from 0.06 to 0.98
+  and 95 % coverage from 0.59 to 1.00. With normalised residuals the same panels gave 0.73 to 0.81 and 0.88 to
+  0.98. The median ratio was 0.93 to 0.94 for both lumpy groups when the lumpy class bins were large enough, and
+  0.6 to 0.7 when they fell back to the horizon bin, which pools classes.
+- *Expected impact:* changes every calibrated quantile, and through them H1, H2, the variant choice and the
+  decision replay. Coverage is still marginal over a bin, not per SKU.
+
+### 2026-12-07: copula autocorrelation shrinkage fixed in the experiment configuration (before the full runs)
+
+The full runs on Kaggle had not started. This entry closes D7, which was left open until the experiment
+configuration was fixed.
+
+**D13. Shrunk lag-1 autocorrelation in the copula (§7), closes D7.**
+
+- *Frozen text:* "Gaussian copula with the SKU's lag-1 autocorrelation before the origin".
+- *Implemented:* `experiments/config/full.json` sets `decisions.autocorrelation_shrinkage` to 10.0, the library
+  default. The decision replay (`experiments.pipeline.decisions`) and the operations check
+  (`experiments.pipeline.ops`) pass it to `ml.paths.lag1_autocorrelation`, so the copula uses the sample lag-1
+  autocorrelation before the origin multiplied by k / (k + 10), where k is the number of weeks with positive
+  demand. The pre-registered run therefore deviates from §7 as D7 describes. Every run with a non-zero shrinkage
+  lists the method deviation `copula_autocorrelation_shrinkage` in its manifest
+  (`experiments.pipeline.deviations.config_deviations`), and the report renders it with the other deviations.
+- *Reason:* the sample estimate is noisy and biased for series with few sales; for intermittent and lumpy SKUs
+  the plain estimate can rest on a handful of non-zero weeks.
+- *Expected impact:* ρ is pulled towards 0 for intermittent SKUs. Where the true ρ is positive this narrows the
+  multi-week protection-demand distributions and lowers order-up-to levels at high service targets, which
+  feeds the decision replay and H1. The effect is small for smooth SKUs with many positive weeks.

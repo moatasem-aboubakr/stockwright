@@ -181,7 +181,8 @@ def _calibrate(raw: pd.DataFrame, variant: Variant, config: BacktestConfig) -> p
             residuals
         )
         classes = dict(zip(current["sku"], current["cls"], strict=True))
-        pieces.append(calibrator.apply(current, classes).assign(variant=variant))
+        scales = dict(zip(current["sku"], current["scale"], strict=True))
+        pieces.append(calibrator.apply(current, classes, scales).assign(variant=variant))
     if not pieces:
         return pd.DataFrame(columns=[*_scored_columns(config.levels), "variant"])
     return pd.concat(pieces, ignore_index=True)

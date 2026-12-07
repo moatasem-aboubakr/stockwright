@@ -286,9 +286,10 @@ function AccuracyPanel({ summary }: { summary: BacktestSummary }) {
           {explainDifference(h.skill_vs_benchmark, (v) => formatNumber(v, { digits: 3 }), {
             subject: `the reduction in error against the ${familyLabel(h.benchmark).toLowerCase()} benchmark`,
           })}{" "}
-          Coverage intervals are exact binomial (Clopper-Pearson) ranges; before calibration the 80%
-          intervals covered {formatPercent(h.coverage_80_uncalibrated)} and the 95% intervals{" "}
-          {formatPercent(h.coverage_95_uncalibrated)}.
+          Coverage is pooled over every scored SKU-week; its range is a SKU bootstrap, because weeks
+          of one product are not independent, and the per-class table below shows where it differs.
+          Before calibration the 80% intervals covered {formatPercent(h.coverage_80_uncalibrated)}{" "}
+          and the 95% intervals {formatPercent(h.coverage_95_uncalibrated)}.
         </p>
       </div>
     </Panel>

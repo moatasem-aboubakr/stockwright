@@ -19,8 +19,10 @@ practically promote only from 9 origins on (ADR-0006, ADR-0013).
 For the selected calibrated family the job also replays the decision (PREREGISTRATION §7, lost sales, R = 1):
 the calibrated (R, S) policy over a sweep of service levels against the merchant's N-weeks rule over a
 sweep of N, on the same weeks, lead times and SKUs, and compares them at matched inventory. Intervals are
-SKU bootstraps (fill rate, inventory, loss) and Clopper-Pearson (coverage). Money and lead-time figures that
-the merchant did not supply are simulated and labelled as such.
+SKU bootstraps: of the per-SKU means (SQL, skill, fill rate, inventory, loss) and of pooled coverage (SKUs
+resampled whole, so their origins and horizons stay together; a binomial interval over the dependent SKU x
+origin x horizon rows would be several times too narrow). Money and lead-time figures that the merchant did
+not supply are simulated and labelled as such.
 
 The job writes, in one tenant transaction: the backtest summary, a content-addressed artifact with the
 per-SKU detail, and the best model as a ``candidate`` model version (fitted on the whole panel, with its
@@ -453,13 +455,32 @@ def _metric(
     return float(hit.iloc[0])
 
 
-def _clopper_pearson(covered: np.ndarray) -> Interval:
-    n = int(covered.size)
-    if n == 0:
+def _sku_coverage(scored: pd.DataFrame, width: int, resamples: int, seed: int) -> Interval:
+    """Pooled coverage (covered rows / rows) with a SKU-cluster percentile bootstrap interval.
+
+    Rows of one SKU (its origins and overlapping horizons) are strongly dependent, so SKUs are the resampling
+    unit, as for SQL: each draw takes SKUs with replacement and recomputes the pooled ratio. With equal row
+    counts per SKU this is ``stats.paired_bootstrap`` of the per-SKU coverage means.
+    """
+    if scored.empty:
         return Interval(estimate=None, ci_low=None, ci_high=None, confidence=0.95)
-    k = int(covered.sum())
-    low, high = stats.clopper_pearson(k, n, 0.95)
-    return Interval(estimate=k / n, ci_low=low, ci_high=high, confidence=0.95)
+    flags = pd.Series(_coverage_flags(scored, width), index=scored.index, dtype=np.float64)
+    by_sku = flags.groupby(scored["sku"].to_numpy(), sort=True).agg(["sum", "size"])
+    hits = by_sku["sum"].to_numpy(dtype=np.float64)
+    rows = by_sku["size"].to_numpy(dtype=np.float64)
+    estimate = float(hits.sum() / rows.sum())
+    units = hits.size
+    if units < 2:
+        return Interval(estimate=estimate, ci_low=None, ci_high=None, confidence=0.95)
+    rng = np.random.default_rng(seed)
+    ratios = np.empty(resamples, dtype=np.float64)
+    block = max(1, 4_000_000 // units)
+    for start in range(0, resamples, block):
+        stop = min(resamples, start + block)
+        draws = rng.integers(0, units, size=(stop - start, units))
+        ratios[start:stop] = hits[draws].sum(axis=1) / rows[draws].sum(axis=1)
+    low, high = np.quantile(ratios, [0.025, 0.975])
+    return Interval(estimate=estimate, ci_low=float(low), ci_high=float(high), confidence=0.95)
 
 
 def _bootstrap(values: np.ndarray, resamples: int, seed: int) -> Interval:
@@ -749,8 +770,8 @@ def _headline(
         sql=_bootstrap(best_sku.to_numpy(dtype=np.float64), protocol.bootstrap_resamples, protocol.seed),
         skill_vs_benchmark=skill,
         relative_skill=relative,
-        coverage_80=_clopper_pearson(_coverage_flags(best_rows, 80)),
-        coverage_95=_clopper_pearson(_coverage_flags(best_rows, 95)),
+        coverage_80=_sku_coverage(best_rows, 80, protocol.bootstrap_resamples, protocol.seed),
+        coverage_95=_sku_coverage(best_rows, 95, protocol.bootstrap_resamples, protocol.seed),
         coverage_80_uncalibrated=float(_coverage_flags(raw_best, 80).mean()) if len(raw_best) else None,
         coverage_95_uncalibrated=float(_coverage_flags(raw_best, 95).mean()) if len(raw_best) else None,
     )
@@ -997,8 +1018,9 @@ def _policy_levels(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(policy levels (n, W, K), rule levels (n, W, M), realised demand (n, W))``.
 
-    Week t of the replay is scored origin t: its demand is the actual of that week, and the levels set at its
-    review come from the forecast made at its end (policy) or the last ``lookback`` weeks up to it (rule).
+    ``levels[:, t]`` is S set at scored origin o_t, from the forecast made at its end (policy) or the last
+    ``lookback`` weeks up to it (rule). ``demand[:, t]`` is the actual of the following week o_t + 1, so no
+    level is set with the demand it serves (``_replay_sweep`` aligns the reviews; PREREGISTRATION §7).
     """
     n, weeks = len(inputs.order), len(scored_origins)
     policy = np.empty((n, weeks, len(inputs.service_levels)))
@@ -1017,7 +1039,7 @@ def _policy_levels(
         recent = history_matrix(panel, inputs.order, origin, supply.rule_lookback_weeks)
         for k, cover in enumerate(inputs.cover_weeks):
             rule[:, t, k] = merchant_order_up_to(recent, cover, supply.rule_lookback_weeks)
-        index = pd.MultiIndex.from_product([inputs.order, [origin]])
+        index = pd.MultiIndex.from_product([inputs.order, [origin + pd.Timedelta(weeks=1)]])
         actual[:, t] = observed.reindex(index).to_numpy(dtype=np.float64)
     return policy, rule, actual
 
@@ -1025,13 +1047,27 @@ def _policy_levels(
 def _replay_sweep(
     levels: np.ndarray, demand_actual: np.ndarray, inputs: _ReplayInputs, seed: int
 ) -> list[ReplayResult]:
-    """One lost-sales replay per swept parameter, equally seeded: every replay faces the same lead times."""
-    return [
-        replay(
-            levels[:, :, k], demand_actual, inputs.lead_times, np.random.default_rng(seed), costs=inputs.costs
+    """One lost-sales replay per swept parameter, equally seeded: every replay faces the same lead times.
+
+    As in the experiment pipeline (``decisions.replay_levels``): the policy is installed at o_0 with on-hand
+    ceil(S(o_0)); replay week t is calendar week o_t + 1 and its review uses S(o_{t+1}); the last week repeats
+    the previous level (its order cannot arrive within the replay).
+    """
+    runs = []
+    for k in range(levels.shape[2]):
+        start = np.ceil(np.maximum(levels[:, 0, k], 0.0))
+        reviews = np.concatenate([levels[:, 1:, k], levels[:, -1:, k]], axis=1)
+        runs.append(
+            replay(
+                reviews,
+                demand_actual,
+                inputs.lead_times,
+                np.random.default_rng(seed),
+                costs=inputs.costs,
+                initial_on_hand=start,
+            )
         )
-        for k in range(levels.shape[2])
-    ]
+    return runs
 
 
 @dataclass(frozen=True)

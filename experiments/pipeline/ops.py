@@ -251,13 +251,14 @@ def weekly_cycle(run_root: Path, tenant: str, model_label: str) -> dict[str, Any
     t = tick("fit", t)
     forecast = model.predict(history, origin, config.calendar.horizon, LEVELS)
     t = tick("predict", t)
-    classes_frame = raw.loc[raw["origin"] == origin, ["sku", "cls"]].drop_duplicates("sku")
+    classes_frame = raw.loc[raw["origin"] == origin, ["sku", "cls", "scale"]].drop_duplicates("sku")
     classes = dict(zip(classes_frame["sku"], classes_frame["cls"], strict=True))
+    scales = dict(zip(classes_frame["sku"], classes_frame["scale"], strict=True))
     residuals = calibration_window(raw, origin, config.calendar.origins, config.backtest.calibration_window)
     calibrator = Calibrator(
         selection["selected_variant"], LEVELS, config.backtest.min_bin_size, config.backtest.tracking_step
     ).fit(residuals)
-    calibrated = calibrator.apply(forecast, classes)
+    calibrated = calibrator.apply(forecast, classes, scales)
     t = tick("calibrate", t)
 
     skus = table["sku"].tolist()

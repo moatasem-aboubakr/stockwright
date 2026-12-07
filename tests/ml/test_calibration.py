@@ -1,4 +1,5 @@
-"""Conformal calibration: ranks, coverage on exchangeable data, Mondrian fallbacks, tracking, persistence."""
+"""Conformal calibration: ranks, coverage on exchangeable data, normalisation by SKU scale, Mondrian
+fallbacks, tracking, persistence."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from stockwright.ml.calibration import Calibrator, conformal_offsets, conformal_ranks
+from stockwright.ml.calibration import Calibrator, calibration_scale, conformal_offsets, conformal_ranks
 from stockwright.ml.constants import INTERVALS, LEVELS, level_col, level_cols, quantile_matrix
 
 
@@ -21,8 +22,9 @@ def _frame(
     week: np.ndarray | pd.DatetimeIndex | None = None,
     levels: tuple[float, ...] = LEVELS,
     spread: float = 0.0,
+    scale: np.ndarray | float = 1.0,
 ) -> pd.DataFrame:
-    """Forecast-like frame: quantiles = point + spread * (τ - 0.5), with optional actuals."""
+    """Forecast-like frame: quantiles = point + spread * (τ - 0.5), with optional actuals and a SKU scale."""
     n = point.size
     frame = pd.DataFrame(
         {
@@ -32,6 +34,7 @@ def _frame(
             "week": week if week is not None else pd.Timestamp("2011-01-10"),
             "model": "m",
             "cls": np.broadcast_to(np.asarray(cls, dtype=object), n),
+            "scale": np.broadcast_to(np.asarray(scale, dtype=np.float64), n),
         }
     )
     for q in levels:
@@ -51,6 +54,10 @@ def _coverage(frame: pd.DataFrame) -> dict[int, float]:
 
 def _classes(frame: pd.DataFrame) -> dict[str, str]:
     return dict(zip(frame["sku"], frame["cls"], strict=False))
+
+
+def _scales(frame: pd.DataFrame) -> dict[str, float]:
+    return dict(zip(frame["sku"], frame["scale"], strict=False))
 
 
 # --------------------------------------------------------------------------------------------- ranks
@@ -87,7 +94,7 @@ def test_point_forecast_reaches_nominal_coverage_on_exchangeable_data(variant: s
     test = _frame(point_test, y_test)
 
     calibrator = Calibrator(variant, min_bin_size=50).fit(calibration)  # type: ignore[arg-type]
-    coverage = _coverage(calibrator.apply(test, _classes(test)))
+    coverage = _coverage(calibrator.apply(test, _classes(test), _scales(test)))
     for width, (lo, hi) in INTERVALS.items():
         nominal = hi - lo
         # 4 SD of the test proportion, 4 SD of the coverage conditional on the calibration sample (each
@@ -105,7 +112,7 @@ def test_overconfident_quantile_model_is_widened_to_nominal() -> None:
     narrow = _frame(point, y, spread=1.0)  # quantiles barely spread around the mean
     calibration, test = narrow.iloc[:1_000], narrow.iloc[1_000:]
     raw = _coverage(test)
-    calibrated = _coverage(Calibrator("global").fit(calibration).apply(test, _classes(test)))
+    calibrated = _coverage(Calibrator("global").fit(calibration).apply(test, _classes(test), _scales(test)))
     assert raw[80] < 0.3
     assert abs(calibrated[80] - 0.8) < 0.05
     assert abs(calibrated[95] - 0.95) < 0.03
@@ -120,7 +127,7 @@ def test_mondrian_calibrates_each_class_where_global_cannot() -> None:
     frame["sku"] = [f"{c}{i}" for i, c in enumerate(cls)]
     calibration, test = frame.iloc[:2_000], frame.iloc[2_000:]
     for variant, expect_good in (("mondrian", True), ("global", False)):
-        out = Calibrator(variant).fit(calibration).apply(test, _classes(test))  # type: ignore[arg-type]
+        out = Calibrator(variant).fit(calibration).apply(test, _classes(test), _scales(test))  # type: ignore[arg-type]
         per_class = {c: _coverage(out.loc[out["cls"] == c])[80] for c in ("smooth", "lumpy")}
         good = all(abs(v - 0.8) < 0.05 for v in per_class.values())
         assert good is expect_good, (variant, per_class)
@@ -133,9 +140,65 @@ def test_point_model_calibration_is_the_empirical_residual_distribution() -> Non
         _frame(point, point + residuals, levels=(0.1, 0.5, 0.9))
     )
     test = _frame(np.array([200.0]), levels=(0.1, 0.5, 0.9))
-    out = calibrator.apply(test, {})
+    out = calibrator.apply(test, {}, _scales(test))
     # Ranks floor(10) = 10, ceil(50) = 50, ceil(90) = 90 of -49..49.
     assert list(quantile_matrix(out, (0.1, 0.5, 0.9))[0]) == [200 - 40, 200 + 0, 200 + 40]
+
+
+# ------------------------------------------------------------------------------------- normalisation
+
+
+def _two_volume_bin(rng: np.random.Generator, n: int) -> pd.DataFrame:
+    """One (lumpy, h=1) bin pooling 20 SKUs of scale 1 and 20 of scale 100 with the same skewed, spiky noise
+    relative to their scale: y = scale * (3 + e), e = Gamma(0.5, 2) - 1, point forecast 3 * scale."""
+    sku_scale = np.where(np.arange(40) < 20, 1.0, 100.0)
+    which = rng.integers(0, 40, n)
+    scale = sku_scale[which]
+    frame = _frame(3.0 * scale, scale * (3.0 + rng.gamma(0.5, 2.0, n) - 1.0), cls="lumpy", scale=scale)
+    frame["sku"] = [f"{'low' if s == 1.0 else 'high'}{k}" for s, k in zip(scale, which, strict=True)]
+    return frame
+
+
+def test_offsets_scale_with_each_skus_volume_so_a_pooled_bin_covers_both() -> None:
+    """Regression: offsets fitted in demand units over a bin that pools SKUs of very different volume gave a
+    SKU selling ~3 units a week the residual quantiles of SKUs selling hundreds (orders 10-18x too large) and
+    gave the high-volume SKUs too narrow intervals. Normalised offsets cover each volume group at nominal."""
+    rng = np.random.default_rng(20261207)
+    calibration, test = _two_volume_bin(rng, 4_000), _two_volume_bin(rng, 20_000)
+    out = Calibrator("mondrian", min_bin_size=50).fit(calibration).apply(test, _classes(test), _scales(test))
+    y = out["y"].to_numpy()
+    for group in ("low", "high"):
+        rows = out["sku"].str.startswith(group).to_numpy()
+        coverage = _coverage(out.loc[rows])
+        assert abs(coverage[80] - 0.80) < 0.03, (group, coverage)
+        assert abs(coverage[95] - 0.95) < 0.02, (group, coverage)
+        below_99 = float(np.mean(y[rows] <= out.loc[rows, level_col(0.99)].to_numpy()))
+        assert abs(below_99 - 0.99) < 0.01, (group, below_99)
+    # The low-volume SKUs' upper quantile stays on their own scale (true q0.99 = 3 + 13.3 - 1 ≈ 15.3 units).
+    low_q99 = out.loc[out["sku"].str.startswith("low"), level_col(0.99)]
+    assert low_q99.max() < 25.0
+
+
+def test_calibration_scale_treats_missing_or_zero_scale_as_one_unit() -> None:
+    assert list(calibration_scale([2.5, np.nan, 0.0, -1.0, np.inf])) == [2.5, 1.0, 1.0, 1.0, 1.0]
+
+
+def test_legacy_format_1_offsets_stay_in_demand_units() -> None:
+    """Calibrators stored before normalisation (format 1) keep their meaning: no scale needed or applied."""
+    calibration = _frame(np.zeros(99), np.arange(-49.0, 50.0), levels=(0.1, 0.9), scale=10.0)
+    current = Calibrator("global", levels=(0.1, 0.9)).fit(calibration).to_dict()
+    assert current["format"] == 2
+    assert current["normalise"] is True
+    assert current["global"]["offsets"] == [-4.0, 4.0]  # residuals divided by the scale 10
+    legacy = {key: value for key, value in current.items() if key != "normalise"}
+    legacy |= {"format": 1, "global": {"n": 99, "offsets": [-40.0, 40.0]}}
+    restored = Calibrator.from_dict(legacy)
+    assert restored.normalise is False
+    test = _frame(np.array([100.0]), levels=(0.1, 0.9), scale=10.0)
+    out = restored.apply(test, {})
+    assert list(quantile_matrix(out, (0.1, 0.9))[0]) == [60.0, 140.0]
+    normalised = Calibrator.from_dict(current).apply(test, {}, _scales(test))
+    assert list(quantile_matrix(normalised, (0.1, 0.9))[0]) == [60.0, 140.0]  # -4 * 10, 4 * 10
 
 
 # ------------------------------------------------------------------------------------------ fallbacks
@@ -168,7 +231,7 @@ def test_mondrian_falls_back_from_tiny_bins_to_horizon_then_global() -> None:
         ignore_index=True,
     )
     test["sku"] = ["a", "b"]
-    out = calibrator.apply(test, {"a": "smooth", "b": "lumpy"})
+    out = calibrator.apply(test, {"a": "smooth", "b": "lumpy"}, {"a": 1.0, "b": 1.0})
     assert list(out[level_col(0.5)]) == [1.0, 1.0]
 
 
@@ -218,7 +281,7 @@ def test_apply_sorts_clips_and_keeps_other_columns() -> None:
     test = _frame(np.array([0.2, 5.0]), spread=2.0)
     test["extra"] = ["x", "y"]
     before = test.copy()
-    out = Calibrator("mondrian").fit(calibration).apply(test, _classes(test))
+    out = Calibrator("mondrian").fit(calibration).apply(test, _classes(test), _scales(test))
     Q = quantile_matrix(out)
     assert (Q >= 0).all()
     assert (np.diff(Q, axis=1) >= 0).all()
@@ -244,7 +307,13 @@ def test_apply_and_fit_fail_loudly_on_bad_inputs() -> None:
         Calibrator("global").fit(_frame(np.zeros(2), np.array([1.0, np.nan])))
     fitted = Calibrator("mondrian").fit(_frame(np.zeros(3), np.ones(3)))
     with pytest.raises(ValueError, match="no demand class"):
-        fitted.apply(test, {})
+        fitted.apply(test, {}, _scales(test))
+    with pytest.raises(ValueError, match="needs the SKUs' scales"):
+        fitted.apply(test, _classes(test))
+    with pytest.raises(ValueError, match="no scale"):
+        fitted.apply(test, _classes(test), {})
+    with pytest.raises(ValueError, match="lacks columns"):
+        Calibrator("global").fit(_frame(np.zeros(3), np.zeros(3)).drop(columns="scale"))
     with pytest.raises(ValueError, match="unknown calibration variant"):
         Calibrator("conformal")  # type: ignore[arg-type]
 
@@ -267,14 +336,17 @@ def test_json_round_trip_preserves_calibrated_forecasts(variant: str) -> None:
     test = _frame(rng.uniform(1, 9, 50), cls=rng.choice(["smooth", "lumpy"], 50), h=rng.integers(1, 5, 50))
     test["sku"] = [f"T{i}" for i in range(50)]
     pd.testing.assert_frame_equal(
-        restored.apply(test, _classes(test)), calibrator.apply(test, _classes(test))
+        restored.apply(test, _classes(test), _scales(test)),
+        calibrator.apply(test, _classes(test), _scales(test)),
     )
 
 
 def test_from_dict_rejects_malformed_documents() -> None:
     good = Calibrator("mondrian", min_bin_size=1).fit(_frame(np.zeros(3), np.ones(3))).to_dict()
     with pytest.raises(ValueError, match="format"):
-        Calibrator.from_dict({**good, "format": 2})
+        Calibrator.from_dict({**good, "format": 3})
+    with pytest.raises(ValueError, match="normalise"):
+        Calibrator.from_dict({**good, "normalise": "yes"})
     with pytest.raises(ValueError, match="malformed"):
         Calibrator.from_dict({**good, "global": {"n": 3, "offsets": [0.0]}})
     bad_class = {**good, "class_horizon": [{**good["class_horizon"][0], "cls": "weird"}]}

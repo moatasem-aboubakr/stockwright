@@ -18,7 +18,9 @@ from stockwright.app.config import Settings
 from stockwright.app.models import Product, SupplySettings
 from stockwright.app.services import backtests, monitoring, uploads
 from stockwright.app.services.panel import customer_ref, json_safe, lead_time_profile, supply_inputs
+from stockwright.ml.constants import LEVELS, level_cols
 from stockwright.ml.decision import LeadTime, order_up_to
+from stockwright.ml.stats import clopper_pearson, paired_bootstrap
 
 
 def _gz(data: bytes) -> bytes:
@@ -205,3 +207,116 @@ def test_protocol_bounds_and_origins() -> None:
     assert "chronos2" in backtests.available_families(with_chronos)
     with pytest.raises(ValueError, match="BACKTEST_FAMILIES"):
         Settings(environment="test", backtest_families=("prophet",))
+
+
+def _coverage_rows(hit_rates: list[float], rows_per_sku: list[int]) -> pd.DataFrame:
+    """Scored rows whose 80 % and 95 % intervals cover a given share of each SKU's rows."""
+    frames = []
+    for i, (rate, n) in enumerate(zip(hit_rates, rows_per_sku, strict=True)):
+        covered = np.arange(n) < round(rate * n)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "sku": f"S{i:02d}",
+                    "y": 5.0,
+                    "q0.1": np.where(covered, 0.0, 6.0),
+                    "q0.9": 10.0,
+                    "q0.025": np.where(covered, 0.0, 6.0),
+                    "q0.975": 10.0,
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def test_headline_coverage_interval_resamples_skus_not_dependent_rows() -> None:
+    assert level_cols((0.1, 0.9, 0.025, 0.975)) == ["q0.1", "q0.9", "q0.025", "q0.975"]
+    protocol = backtests.Protocol(families=("naive",), scored_origins=12, warmup_origins=4)
+    # 30 SKUs x 12 origins x 8 horizons; pooled 80 % coverage is on target, per-SKU coverage is not.
+    rates = [0.4 + 0.6 * i / 29 for i in range(30)]
+    rows = _coverage_rows(rates, [96] * 30)
+    per_sku = {"naive": pd.Series(1.0, index=sorted(rows["sku"].unique()))}
+    uncalibrated = rows.assign(model="naive")
+
+    def headline(frame: pd.DataFrame) -> backtests.Headline:
+        return backtests._headline(
+            "naive", "seasonal_naive", frame, uncalibrated=uncalibrated, per_sku=per_sku, protocol=protocol
+        )
+
+    cov = headline(rows).coverage_80
+    flags = rows["q0.1"].to_numpy() <= rows["y"].to_numpy()
+    assert cov.estimate == pytest.approx(flags.mean())
+    # With equal rows per SKU the interval is the SKU bootstrap of per-SKU coverage, as for SQL ...
+    reference = paired_bootstrap(
+        flags.reshape(30, 96).mean(axis=1), n=protocol.bootstrap_resamples, seed=protocol.seed
+    )
+    assert (cov.ci_low, cov.ci_high) == pytest.approx((reference.ci_low, reference.ci_high), abs=1e-12)
+    # ... and far wider than a binomial interval that treats the 2,880 dependent rows as independent.
+    binomial_low, binomial_high = clopper_pearson(int(flags.sum()), flags.size)
+    assert cov.ci_high - cov.ci_low > 3 * (binomial_high - binomial_low)
+
+    # Unequal row counts keep the pooled estimate (covered rows / rows), not the mean of per-SKU means.
+    uneven = _coverage_rows([1.0, 0.5, 0.5], [40, 8, 8])
+    cov95 = headline(uneven).coverage_95
+    assert cov95.estimate == pytest.approx(48 / 56)
+    assert cov95.ci_low is not None
+    assert cov95.ci_high is not None
+    assert cov95.ci_low <= cov95.estimate <= cov95.ci_high
+    # One SKU is one resampling unit: no interval.
+    single = headline(_coverage_rows([0.75], [96])).coverage_80
+    assert single.estimate == pytest.approx(0.75)
+    assert single.ci_low is None
+    assert single.ci_high is None
+
+
+def test_decision_replay_installs_stock_at_the_origin_and_serves_the_following_weeks() -> None:
+    """PREREGISTRATION §7 timing, as in experiments/pipeline/decisions.replay_levels: levels set at origin o_t
+    never see the demand they serve. Stock ceil(S(o_0)) is installed at o_0, replay week t is calendar week
+    o_t + 1, and its review uses S(o_{t+1}) (the last week repeats the previous level)."""
+    weeks = pd.date_range("2026-01-05", periods=30, freq="7D")
+    protocol = backtests.Protocol(families=("naive",), scored_origins=3, warmup_origins=1, sample_paths=50)
+    scored = backtests.select_origins(weeks[-1], protocol)[-3:]
+    # Steady demand of 2 with a spike in the week of the first scored origin.
+    panel = pd.DataFrame(
+        [
+            {"sku": sku, "week": week, "y": 100.0 if week == scored[0] else 2.0, "price": 5.0}
+            for sku in ("A", "B")
+            for week in weeks
+        ]
+    )
+    # Every forecast quantile at origin t is c_t, so S(o_t) = 2 c_t (R + L = 2 weeks of protection).
+    best_rows = pd.DataFrame(
+        [
+            {"sku": sku, "origin": origin, "h": h, **dict.fromkeys(level_cols(LEVELS), c)}
+            for origin, c in zip(scored, (3.0, 5.0, 7.0), strict=True)
+            for sku in ("A", "B")
+            for h in range(1, protocol.horizon + 1)
+        ]
+    )
+    settings = SupplySettings(
+        holding_cost_rate=0.25, default_lead_time_mean_weeks=1.0, default_lead_time_cv=0.0
+    )
+    supply = backtests.SupplyContext(
+        review_period_weeks=1,
+        service_level=0.9,
+        rule_cover_weeks=4,
+        rule_lookback_weeks=8,
+        inputs=supply_inputs(["A", "B"], {}, pd.Series({"A": 5.0, "B": 5.0}), settings),
+    )
+    inputs = backtests._replay_inputs(best_rows, scored, supply)
+    policy, rule, actual = backtests._policy_levels(
+        panel, best_rows, scored, inputs=inputs, supply=supply, protocol=protocol
+    )
+    np.testing.assert_allclose(policy[:, :, 0], [[6.0, 10.0, 14.0]] * 2)
+    # The spike at o_0 is in the information behind S(o_0) but not in the demand the replay serves.
+    np.testing.assert_array_equal(actual, np.full((2, 3), 2.0))
+    np.testing.assert_allclose(rule[:, 0, inputs.cover_weeks.index(4.0)], 4.0 * (7 * 2.0 + 100.0) / 8)
+
+    runs = backtests._replay_sweep(policy, actual, inputs, protocol.seed)
+    assert runs[0].initial_on_hand.tolist() == [6.0, 6.0]
+    # End of week o_1: 6 - 2 = 4 on hand, order up to S(o_1) = 10; then up to S(o_2) = 14 twice
+    # (lead time 1: the first order arrives at the start of the third replay week).
+    np.testing.assert_array_equal(runs[0].orders, [[6.0, 6.0, 2.0]] * 2)
+    np.testing.assert_array_equal(runs[0].fill_rate, [1.0, 1.0])
+    rule_runs = backtests._replay_sweep(rule, actual, inputs, protocol.seed)
+    assert rule_runs[inputs.cover_weeks.index(4.0)].initial_on_hand.tolist() == [57.0, 57.0]

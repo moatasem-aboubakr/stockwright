@@ -368,6 +368,21 @@ def test_config_deviations_mark_overrides_smoke_runs_and_lightgbm_threads() -> N
     assert "lightgbm_num_threads" not in smoke  # the smoke config trains single-threaded
 
 
+def test_copula_autocorrelation_shrinkage_is_a_listed_deviation(tmp_path: Path) -> None:
+    # Frozen §7 uses the SKU's plain lag-1 autocorrelation; the shrinkage in the frozen full config departs
+    # from it (PREREGISTRATION D7, closed by D13), so the manifest and the report must list it.
+    manifest = RunContext(tmp_path, "plain", load_config(FULL_CONFIG)).rebuild_manifest()
+    listed = {d["id"]: d for d in manifest["deviations"]}
+    assert listed["copula_autocorrelation_shrinkage"]["kind"] == "method"
+    assert "k / (k + 10)" in listed["copula_autocorrelation_shrinkage"]["description"]
+    assert not_a_result(manifest["deviations"]) == []
+
+    plain = config_deviations(
+        load_config(FULL_CONFIG, overrides=["decisions.autocorrelation_shrinkage=0"]).document
+    )
+    assert "copula_autocorrelation_shrinkage" not in {d.id for d in plain}
+
+
 def test_manifest_of_an_overridden_full_run_lists_the_override(tmp_path: Path) -> None:
     ctx = RunContext(tmp_path, "short", load_config(FULL_CONFIG, n_origins=12))
     manifest = ctx.rebuild_manifest()

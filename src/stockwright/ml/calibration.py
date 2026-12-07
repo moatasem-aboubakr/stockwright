@@ -1,11 +1,19 @@
 """Conformal calibration layer (ARCHITECTURE §3.5; PREREGISTRATION §6; ADR-0005).
 
-For each level τ and bin b the offset ``c_{τ,b}`` is the finite-sample conformal quantile of the residuals
-``r = y - q̂_τ`` that fall in the bin: the order statistic of rank ``ceil((n+1)τ)`` for τ >= 0.5 and
-``floor((n+1)τ)`` for τ < 0.5, clamped to [1, n] (split conformal, Vovk et al., 2005; Romano, Patterson &
-Candès, 2019, "Conformalized quantile regression"). The calibrated quantile is ``max(0, q̂_τ + c_{τ,b})``,
-then the levels are sorted. For a point model (every q̂_τ equal) this is the empirical residual distribution
-around the point forecast.
+For each level τ and bin b the offset ``c_{τ,b}`` is the finite-sample conformal quantile of the normalised
+residuals ``r = (y - q̂_τ) / s`` that fall in the bin: the order statistic of rank ``ceil((n+1)τ)`` for
+τ >= 0.5 and ``floor((n+1)τ)`` for τ < 0.5, clamped to [1, n] (split conformal, Vovk et al., 2005; Romano,
+Patterson & Candès, 2019, "Conformalized quantile regression"). ``s`` is the SKU's scale at the forecast
+origin, the in-sample mean absolute one-step naive error (``metrics.metric_scale``, the ``scale`` column of a
+Scored frame); a missing or zero scale counts as one unit (:func:`calibration_scale`). The calibrated quantile
+is ``max(0, q̂_τ + c_{τ,b} s)``, then the levels are sorted. For a point model (every q̂_τ equal) this is the
+empirical distribution of scaled residuals around the point forecast, rescaled to the SKU.
+
+Normalising makes the offsets scale-free (normalised conformal prediction; Lei, G'Sell, Rinaldo, Tibshirani &
+Wasserman, 2018, "Distribution-free predictive inference for regression", §5.2). A bin pools SKUs of very
+different volume, so offsets in demand units would give a SKU selling a few units a week the residual
+quantiles of SKUs selling hundreds, and the reverse. ``normalise=False`` keeps offsets in demand units; it is
+only used for calibrators stored in format 1, before normalisation was introduced.
 
 Variants:
 
@@ -36,13 +44,16 @@ from typing import Any, Final, Literal, Self, cast
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 
 from stockwright.ml.constants import DEMAND_CLASSES, LEVELS, level_cols, quantile_matrix
 from stockwright.ml.models.base import check_levels
 
 Variant = Literal["none", "global", "mondrian", "tracking"]
 VARIANTS: Final[tuple[Variant, ...]] = ("none", "global", "mondrian", "tracking")
-FORMAT_VERSION: Final[int] = 1
+FORMAT_VERSION: Final[int] = 2
+# Format 1 stored offsets in demand units (no normalisation); it is still read, with ``normalise=False``.
+_LEGACY_FORMAT: Final[int] = 1
 # (n + 1) τ is computed in floating point, where e.g. 100 * 0.9 = 90.00000000000001; ranks are rounded
 # against this tolerance so that exact products are not pushed to the next integer.
 _RANK_TOLERANCE: Final[float] = 1e-9
@@ -58,6 +69,12 @@ def conformal_ranks(n: int, levels: Sequence[float]) -> np.ndarray:
         tau >= 0.5, np.ceil(position - _RANK_TOLERANCE), np.floor(position + _RANK_TOLERANCE)
     ).astype(np.int64)
     return np.clip(rank, 1, n)
+
+
+def calibration_scale(scale: ArrayLike) -> np.ndarray:
+    """Per-row normalising scale: ``scale`` where it is finite and positive, else 1 (one unit of demand)."""
+    s = np.asarray(scale, dtype=np.float64)
+    return np.where(np.isfinite(s) & (s > 0.0), s, 1.0)
 
 
 def conformal_offsets(residuals: np.ndarray, levels: Sequence[float]) -> np.ndarray:
@@ -84,6 +101,7 @@ class Calibrator:
         levels: Sequence[float] = LEVELS,
         min_bin_size: int = 50,
         tracking_step: float = 0.05,
+        normalise: bool = True,
     ) -> None:
         if variant not in VARIANTS:
             raise ValueError(f"unknown calibration variant {variant!r}; expected one of {VARIANTS}")
@@ -94,6 +112,7 @@ class Calibrator:
         self.levels = tau
         self.min_bin_size = min_bin_size
         self.tracking_step = tracking_step
+        self.normalise = normalise
         self.fitted = False
         self.global_bin: BinOffsets | None = None
         self.horizon_bins: dict[int, BinOffsets] = {}
@@ -102,19 +121,14 @@ class Calibrator:
     # ----------------------------------------------------------------------------------------------- fitting
 
     def fit(self, scored: pd.DataFrame) -> Self:
-        """Estimate offsets from a Scored frame of past forecasts (needs ``y``, ``h``, quantile columns, and
-        ``cls`` and ``week`` for the binned variants)."""
+        """Estimate offsets from a Scored frame of past forecasts (needs ``y``, ``h``, quantile columns,
+        ``scale`` when normalising, and ``cls`` and ``week`` for the binned variants)."""
         self.global_bin = None
         self.horizon_bins, self.class_horizon_bins = {}, {}
         if self.variant == "none":
             self.fitted = True
             return self
-        needed = ["y", "h", *level_cols(self.levels)]
-        if self.variant in ("mondrian", "tracking"):
-            needed.append("cls")
-        if self.variant == "tracking":
-            needed.append("week")
-        missing = [c for c in needed if c not in scored.columns]
+        missing = [c for c in self._required_columns() if c not in scored.columns]
         if missing:
             raise ValueError(f"scored frame lacks columns {missing}")
         if scored.empty:
@@ -122,6 +136,8 @@ class Calibrator:
         R = scored["y"].to_numpy(dtype=np.float64)[:, None] - quantile_matrix(scored, self.levels)
         if not np.isfinite(R).all():
             raise ValueError("residuals must be finite (missing actuals or quantiles?)")
+        if self.normalise:
+            R = R / calibration_scale(scored["scale"].to_numpy(dtype=np.float64))[:, None]
 
         self.global_bin = self._bin(scored, R, np.ones(len(scored), dtype=bool))
         if self.variant in ("mondrian", "tracking"):
@@ -139,6 +155,16 @@ class Calibrator:
                     self.class_horizon_bins[(str(c), int(value))] = self._bin(scored, R, mask)
         self.fitted = True
         return self
+
+    def _required_columns(self) -> list[str]:
+        needed = ["y", "h", *level_cols(self.levels)]
+        if self.normalise:
+            needed.append("scale")
+        if self.variant in ("mondrian", "tracking"):
+            needed.append("cls")
+        if self.variant == "tracking":
+            needed.append("week")
+        return needed
 
     def _bin(self, scored: pd.DataFrame, R: np.ndarray, mask: np.ndarray) -> BinOffsets:
         residuals = R[mask]
@@ -169,31 +195,43 @@ class Calibrator:
             return self.class_horizon_bins[(cls, h)]
         return self.horizon_bins.get(h, self.global_bin)
 
-    def apply(self, forecast: pd.DataFrame, classes: Mapping[str, str]) -> pd.DataFrame:
+    def apply(
+        self,
+        forecast: pd.DataFrame,
+        classes: Mapping[str, str],
+        scales: Mapping[str, float] | None = None,
+    ) -> pd.DataFrame:
         """Calibrated copy of ``forecast``: quantile columns shifted, clipped at 0 and sorted across levels.
 
         ``classes`` maps each SKU to its Syntetos-Boylan class at the forecast origin (used by ``mondrian``
-        and ``tracking``; every SKU of the forecast must be present). Other columns are kept as they are.
+        and ``tracking``; every SKU of the forecast must be present). ``scales`` maps each SKU to its scale
+        at the forecast origin (``metrics.metric_scale``; NaN is allowed and counts as 1); it is required when
+        the calibrator normalises, and every SKU of the forecast must be present. Other columns are kept as
+        they are.
         """
         if not self.fitted:
             raise RuntimeError("calibrator is not fitted")
         out = forecast.copy()
         if self.variant == "none" or out.empty:
             return out
+        skus = out["sku"].astype(str)
+        row_scale: np.ndarray | None = None
+        if self.normalise:
+            if scales is None:
+                raise ValueError("a normalising calibrator needs the SKUs' scales")
+            _require_skus(skus, scales, "scale")
+            row_scale = calibration_scale(skus.map(dict(scales)).to_numpy(dtype=np.float64))
         if self.variant == "global":
             offsets = self.offsets_for(None, 0).offsets  # one bin for every row
             C = np.broadcast_to(np.asarray(offsets), (len(out), len(self.levels)))
         else:
-            skus = out["sku"].astype(str)
-            missing = sorted(set(skus) - set(classes))
-            if missing:
-                raise ValueError(
-                    f"no demand class for SKUs {missing[:5]} (and {max(0, len(missing) - 5)} more)"
-                )
+            _require_skus(skus, classes, "demand class")
             keys = pd.MultiIndex.from_arrays([skus.map(classes), out["h"].astype(np.int64)])
             unique = keys.unique()
             table = np.array([self.offsets_for(str(c), int(h)).offsets for c, h in unique], dtype=np.float64)
             C = table[unique.get_indexer(keys)]
+        if row_scale is not None:
+            C = C * row_scale[:, None]
         Q = quantile_matrix(out, self.levels) + C
         out[level_cols(self.levels)] = np.sort(np.maximum(Q, 0.0), axis=1)
         return out
@@ -210,6 +248,7 @@ class Calibrator:
             "levels": list(self.levels),
             "min_bin_size": self.min_bin_size,
             "tracking_step": self.tracking_step,
+            "normalise": self.normalise,
             "fitted": self.fitted,
             "global": None if self.global_bin is None else encode(self.global_bin),
             "horizon": [{"h": h, **encode(b)} for h, b in sorted(self.horizon_bins.items())],
@@ -220,13 +259,18 @@ class Calibrator:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Calibrator:
-        if data.get("format") != FORMAT_VERSION:
-            raise ValueError(f"unsupported calibrator format {data.get('format')!r}")
+        version = data.get("format")
+        if version not in (FORMAT_VERSION, _LEGACY_FORMAT):
+            raise ValueError(f"unsupported calibrator format {version!r}")
+        normalise = data["normalise"] if version == FORMAT_VERSION else False
+        if not isinstance(normalise, bool):
+            raise ValueError("malformed calibrator: 'normalise' must be a boolean")
         calibrator = cls(
             variant=cast(Variant, data["variant"]),
             levels=data["levels"],
             min_bin_size=int(data["min_bin_size"]),
             tracking_step=float(data["tracking_step"]),
+            normalise=normalise,
         )
         width = len(calibrator.levels)
 
@@ -248,3 +292,9 @@ class Calibrator:
         if calibrator.fitted and calibrator.variant != "none" and calibrator.global_bin is None:
             raise ValueError("a fitted calibrator needs global offsets")
         return calibrator
+
+
+def _require_skus(skus: pd.Series, mapping: Mapping[str, Any], what: str) -> None:
+    missing = sorted(set(skus) - set(mapping))
+    if missing:
+        raise ValueError(f"no {what} for SKUs {missing[:5]} (and {max(0, len(missing) - 5)} more)")

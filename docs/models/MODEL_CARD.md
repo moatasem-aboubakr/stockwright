@@ -18,7 +18,7 @@ what is known about its performance, and how it is monitored and rolled back.
 | Task | probabilistic forecast of weekly unit sales per SKU, horizons 1–8 weeks; then an order-up-to decision per SKU |
 | Output quantiles | 15 levels: 0.01, 0.025, 0.05, 0.1, 0.2, …, 0.9, 0.95, 0.975, 0.99 (`ml/constants.py`) |
 | Model ladder ([ADR-0004](../adr/0004-model-ladder.md)) | `naive`, `seasonal_naive` (lag 52), `moving_average` (8 weeks), `croston_sba`, `tsb`, `ets` (non-seasonal AutoETS), `lightgbm` (global quantile model per tenant, one booster per level), and optionally `chronos2` (zero-shot, when weights are configured; the offline experiments also run `chronos_bolt_small`) |
-| Calibration ([ADR-0005](../adr/0005-conformal-calibration-layer.md)) | split-conformal offsets per quantile level, binned by Syntetos-Boylan class × horizon (`mondrian`), from residuals of the last 8 earlier origins whose targets were observed; small bins fall back to coarser ones. Point models get their whole distribution from this layer |
+| Calibration ([ADR-0005](../adr/0005-conformal-calibration-layer.md)) | split-conformal offsets per quantile level on residuals normalised by each SKU's scale (mean absolute one-step naive error) and rescaled per SKU, binned by Syntetos-Boylan class × horizon (`mondrian`), from residuals of the last 8 earlier origins whose targets were observed; small bins fall back to coarser ones. Point models get their whole distribution from this layer |
 | Decision layer | periodic review (R, S): S is a quantile of demand over the protection interval (review period + lead time), estimated by Monte Carlo from sample paths (Gaussian AR(1) copula across horizons) and a discretised-gamma lead time; whole units, MOQ, case packs and a budget cap (ARCHITECTURE §3.8) |
 | Training | per tenant only; never across tenants. Foundation models are not fine-tuned |
 | Artifacts | content-addressed, verified on load; only JSON, LightGBM text and Parquet ([ADR-0008](../adr/0008-safe-artifacts.md)) |
@@ -67,15 +67,21 @@ Two protocols use the same library code:
 2. **In-app backtest per tenant** ([ARCHITECTURE §5.2](../architecture/ARCHITECTURE.md#52-product-rules-backtest-promotion-monitoring)):
    warm-up, selection and held-out evaluation windows of weekly origins; the family is chosen on the selection
    window, and every reported figure and the gate's evidence come from the evaluation window only. Intervals are
-   bootstraps over SKUs (fill rate, inventory, loss) and Clopper-Pearson (coverage). Money and lead-time figures
-   the merchant did not supply are simulated and labelled as such.
+   bootstraps over SKUs (SQL, skill, fill rate, inventory, loss and pooled coverage); SKUs are resampled whole
+   because one SKU's origins and overlapping horizons are dependent, so a binomial interval over SKU x origin x
+   horizon rows would be several times too narrow. Pooled coverage can hide per-SKU miscalibration, so the
+   per-class breakdown is reported next to it. Money and lead-time figures the merchant did not supply are
+   simulated and labelled as such.
 
 ## Calibration
 
 The conformal layer gives finite-sample coverage only under exchangeability, which weekly demand does not have
 (trend, seasonality, shared shocks). Coverage is therefore **measured, not assumed**: in every backtest, and
 after go-live in monitoring, where a breach triggers rollback. Small bins borrow residuals from coarser bins, so
-rare classes are calibrated with pooled residuals.
+rare classes are calibrated with pooled residuals. Residuals are divided by each SKU's scale before pooling and
+offsets are multiplied back by it, so a bin that mixes slow and fast sellers does not hand one the other's spread.
+Coverage is still marginal over the bin, not per SKU: backtest coverage and monitoring are pooled and do not
+report coverage per volume band.
 
 ## Promotion, monitoring and rollback
 

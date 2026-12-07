@@ -36,6 +36,7 @@ from stockwright.ml.artifacts import ArtifactError, ArtifactStore
 from stockwright.ml.calibration import Calibrator
 from stockwright.ml.constants import HORIZON, LEVELS, quantile_matrix
 from stockwright.ml.data.classify import classify
+from stockwright.ml.metrics import metric_scale
 from stockwright.ml.models import load_model
 
 HISTORY_WEEKS: Final[int] = 52
@@ -53,6 +54,13 @@ SELECT v.sku,
  GROUP BY v.sku
  ORDER BY v.sku
  LIMIT :limit OFFSET :offset
+"""
+# A page past the last SKU has no row to carry the window count, so that case counts separately.
+_SUMMARY_COUNT_SQL: Final[str] = """
+SELECT count(DISTINCT v.sku)
+  FROM forecast_values v
+ WHERE v.org_id = :org AND v.run_id = :run
+   AND (CAST(:pattern AS text) IS NULL OR v.sku ILIKE :pattern ESCAPE '\\')
 """
 
 
@@ -105,8 +113,9 @@ def compute_forecast(
         raise ForecastFailedError("the demand panel ends before the champion's training cutoff")
     forecast = model.predict(demand, origin, HORIZON, LEVELS)
     classes = {str(k): str(v) for k, v in classify(demand, origin).items()}
+    scales = {str(k): float(v) for k, v in metric_scale(demand, origin).items()}
     calibrator = Calibrator.from_dict(champion.calibration)
-    return calibrator.apply(forecast, classes)
+    return calibrator.apply(forecast, classes, scales)
 
 
 def run_forecast(
@@ -237,7 +246,13 @@ def latest_summary(
         },
     )
     rows = [dict(r) for r in result.mappings()]
-    total = int(rows[0]["total_count"]) if rows else 0
+    if rows:
+        total = int(rows[0]["total_count"])
+    elif offset > 0:
+        count_params = {"org": org_id, "run": run.id, "pattern": _like(query)}
+        total = int(db.execute(text(_SUMMARY_COUNT_SQL), count_params).scalar_one())
+    else:
+        total = 0
     skus = [r["sku"] for r in rows]
     recent = _recent_means(db, org_id, skus, run.origin)
     items = [
