@@ -17,6 +17,7 @@ from pydantic import SecretStr
 from stockwright.app.api import health
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
+from stockwright.app.db import MIGRATION_HEAD
 from stockwright.app.main import create_app
 from stockwright.app.services import orgs
 
@@ -39,16 +40,16 @@ def _assert_security_headers(headers: dict[str, str] | object) -> None:
 
 def test_liveness_and_readiness(browser: Browser) -> None:
     assert browser.get("/api/v1/healthz").json() == {"status": "ok"}
-    assert browser.get("/api/v1/readyz").json() == {"status": "ready", "migration": "0001_initial"}
+    assert browser.get("/api/v1/readyz").json() == {"status": "ready", "migration": MIGRATION_HEAD}
 
 
 def test_readiness_fails_when_migrations_are_behind(
     browser: Browser, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(health, "MIGRATION_HEAD", "0002_future")
+    monkeypatch.setattr(health, "MIGRATION_HEAD", "9999_future")
     response = browser.get("/api/v1/readyz")
     assert response.status_code == 503
-    assert response.json()["error"]["details"] == {"expected": "0002_future", "current": "0001_initial"}
+    assert response.json()["error"]["details"] == {"expected": "9999_future", "current": MIGRATION_HEAD}
 
 
 def test_readiness_reports_an_unreachable_database(platform: Platform, settings: Settings) -> None:
@@ -158,8 +159,8 @@ def test_upload_paths_get_the_larger_limit(app: FastAPI, settings: Settings) -> 
         response = client.post(
             f"/api/v1/orgs/{uuid.uuid4()}/uploads", content=body, headers={"Origin": ORIGIN}
         )
-    # Not rejected by the body limit; the route itself is provided by the product layer.
-    assert response.status_code == 404
+    # Not rejected by the body limit: the request reaches the (product) upload route, which requires sign-in.
+    assert response.status_code == 401
 
 
 def test_unexpected_errors_use_the_envelope_without_leaking_details(

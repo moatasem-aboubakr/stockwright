@@ -35,6 +35,16 @@ ENCRYPTION_KEY_BYTES = 32
 # A uniformly random 32-byte key has ~26-32 distinct byte values; fewer than 16 means a pattern or a typo.
 _MIN_DISTINCT_KEY_BYTES = 16
 _FORBIDDEN_PRODUCTION_DB_USERS = frozenset({"stockwright_owner", "postgres"})
+# Model families the in-app backtest may run (PREREGISTRATION §4); Chronos joins when weights are configured.
+IN_APP_FAMILIES: tuple[str, ...] = (
+    "naive",
+    "seasonal_naive",
+    "moving_average",
+    "croston_sba",
+    "tsb",
+    "ets",
+    "lightgbm",
+)
 
 
 class Environment(StrEnum):
@@ -156,9 +166,49 @@ class Settings(BaseSettings):
     worker_start_method: Literal["spawn", "forkserver", "fork"] = "spawn"
     # Product modules imported at worker start-up, after the platform handlers; each registers its handlers
     # (stockwright.app.worker.registry).
-    worker_handler_modules: tuple[str, ...] = ()
+    worker_handler_modules: tuple[str, ...] = ("stockwright.app.worker.product_handlers",)
+
+    # Product: uploads (ARCHITECTURE §7). The compressed size is bounded by MAX_UPLOAD_BYTES.
+    upload_max_rows: int = Field(default=1_000_000, ge=1)
+    upload_max_columns: int = Field(default=64, ge=1, le=1024)
+    upload_max_cell_length: int = Field(default=1_000, ge=1)
+    upload_max_decompressed_bytes: int = Field(default=200 * 1_048_576, ge=1024)
+    upload_quarantine_rows_stored: int = Field(default=1_000, ge=0, le=1_000)
+
+    # Product: in-app backtest protocol (a bounded version of PREREGISTRATION §3).
+    backtest_families: tuple[str, ...] = IN_APP_FAMILIES
+    backtest_scored_origins: int = Field(default=12, ge=6, le=52)
+    backtest_warmup_origins: int = Field(default=4, ge=1, le=26)
+    backtest_min_history_weeks: int = Field(default=13, ge=2, le=156)
+    backtest_min_nonzero_weeks: int = Field(default=3, ge=1, le=156)
+    backtest_bootstrap_resamples: int = Field(default=2_000, ge=100, le=100_000)
+    decision_sample_paths: int = Field(default=500, ge=100, le=5_000)
+    decision_sku_chunk: int = Field(default=250, ge=1, le=10_000)
+    # Chronos-2 weights directory (or a Hub repo id in the local cache); unset = family reported unavailable.
+    chronos_model_path: str | None = None
+
+    # Product: promotion gate (ADR-0006) and coverage monitoring.
+    gate_alpha: float = Field(default=0.05, gt=0, lt=1)
+    gate_block: int = Field(default=3, ge=1, le=12)
+    gate_bootstrap_resamples: int = Field(default=5_000, ge=99, le=100_000)
+    monitor_window_weeks: int = Field(default=4, ge=1, le=26)
+    monitor_breach_alpha: float = Field(default=0.01, gt=0, lt=0.5)
+    monitor_min_observations: int = Field(default=30, ge=1)
+
+    # Demo tenants replay bundled history one week per weekly cycle; None = enabled outside production.
+    demo_enabled: bool | None = None
 
     _ephemeral_key: bytes | None = PrivateAttr(default=None)
+
+    @field_validator("backtest_families")
+    @classmethod
+    def _validate_families(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = sorted(set(value) - set(IN_APP_FAMILIES))
+        if not value or unknown or len(set(value)) != len(value):
+            raise ValueError(
+                f"BACKTEST_FAMILIES must be distinct members of {list(IN_APP_FAMILIES)}; unknown: {unknown}"
+            )
+        return value
 
     @field_validator("database_url", "migration_database_url", mode="before")
     @classmethod
@@ -270,6 +320,10 @@ class Settings(BaseSettings):
     def session_cookie_name(self) -> str:
         # The __Host- prefix requires Secure, Path=/ and no Domain; browsers drop it over plain http.
         return "__Host-sw_session" if self.cookie_secure else "sw_session"
+
+    @property
+    def demo_allowed(self) -> bool:
+        return self.demo_enabled if self.demo_enabled is not None else not self.is_production
 
     @property
     def stripe_configured(self) -> bool:

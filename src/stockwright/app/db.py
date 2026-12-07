@@ -19,7 +19,7 @@ from stockwright.app.config import Settings
 
 # Alembic revision the code expects; /readyz reports not-ready until the database is migrated to it.
 # tests/platform/test_migrations.py asserts it equals the head of migrations/versions.
-MIGRATION_HEAD = "0001_initial"
+MIGRATION_HEAD = "0002_demo_dataset"
 
 
 def utcnow() -> datetime:
