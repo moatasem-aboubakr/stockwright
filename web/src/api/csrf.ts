@@ -1,6 +1,7 @@
 /**
  * The per-session CSRF token (ARCHITECTURE §7). The API returns it from /auth/me, /auth/login,
- * /auth/login/mfa and /auth/password/change; the client sends it as X-CSRF-Token on unsafe requests.
+ * /auth/login/mfa, /auth/password/change and /auth/mfa/enable; the client sends it as X-CSRF-Token on
+ * unsafe requests.
  *
  * It lives in memory. The one exception is the gap between the password step and the MFA step of sign-in:
  * /auth/me cannot return a token for a session that still awaits its second factor, so the token from

@@ -80,8 +80,9 @@ def registered_kinds() -> list[str]:
     return sorted(_HANDLERS)
 
 
-# Registers send_email, export_org and delete_org. Loaded unconditionally: if configuring product modules
-# could drop it, account e-mails would queue up forever (claims only pick kinds with a handler).
+# Registers send_email, export_org, delete_org and cancel_orphaned_subscription. Loaded unconditionally: if
+# configuring product modules could drop it, account e-mails would queue up forever (claims only pick kinds
+# with a handler).
 PLATFORM_HANDLER_MODULE = "stockwright.app.worker.handlers"
 
 

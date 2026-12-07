@@ -25,10 +25,13 @@ from platform_support import (
     run_jobs,
 )
 from psycopg import sql
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
 from stockwright.app.db import utcnow
+from stockwright.app.errors import ConflictError
 from stockwright.app.models import (
     TENANT_MODELS,
     TENANT_TABLE_NAMES,
@@ -39,6 +42,7 @@ from stockwright.app.models import (
     ForecastValue,
     GateDecision,
     InventorySnapshot,
+    Membership,
     ModelVersion,
     MonitorPoint,
     OrderLine,
@@ -49,8 +53,12 @@ from stockwright.app.models import (
     Role,
     SupplySettings,
     Upload,
+    User,
 )
-from stockwright.app.services import deletion, exports
+from stockwright.app.services import account, deletion, exports
+from stockwright.app.services import members as members_service
+from stockwright.app.services.access import OrgAccess, Principal
+from stockwright.app.services.audit import Actor
 from stockwright.app.services.jobs import enqueue
 from stockwright.app.storage import org_root
 from stockwright.ml.constants import LEVELS
@@ -142,8 +150,13 @@ def test_org_deletion_cascades_and_removes_files(
     deletion.register_org_deletion_hook(lambda s, oid: hooked.append(oid))
     slug = owner.browser.get(f"/api/v1/orgs/{org_id}").json()["slug"]
 
-    assert error_code(analyst.browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug})) == "forbidden"
-    accepted = owner.browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug})
+    assert (
+        error_code(
+            analyst.browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug, "password": PASSWORD})
+        )
+        == "forbidden"
+    )
+    accepted = owner.browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug, "password": PASSWORD})
     assert accepted.status_code == 202
     # Hidden immediately, before the job runs.
     assert error_code(owner.browser.get(f"/api/v1/orgs/{org_id}")) == "org_not_found"
@@ -190,6 +203,57 @@ def test_account_deletion_requires_ownership_transfer_first(
     }
     members = owner.browser.get(f"/api/v1/orgs/{org_id}/members").json()
     assert [m["email"] for m in members] == [owner.email]
+
+
+def test_account_deletion_racing_an_ownership_transfer_keeps_an_owner(
+    make_account: Callable[..., Account],
+    make_org: Callable[..., uuid.UUID],
+    platform: Platform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The heir is promoted and the old owner steps down after the deletion started but before it takes the
+    organisation's lock: the deletion must see the heir as the sole owner and refuse."""
+    old_owner, heir = make_account("old-owner"), make_account("heir")
+    org_id = make_org(old_owner, {Role.ADMIN: [heir]})
+    real_lock = account.lock_org
+    interleaved: list[uuid.UUID] = []
+
+    def transfer_then_lock(db: Session, locked_org: uuid.UUID) -> None:
+        if not interleaved:
+            interleaved.append(locked_org)
+            # The old owner's concurrent requests, each committed in its own transaction.
+            for target, role in ((heir, Role.OWNER), (old_owner, Role.ADMIN)):
+                with platform.database.transaction() as other:
+                    principal = Principal(
+                        user=other.get_one(User, old_owner.user_id), session=None, api_key=None, ip=None
+                    )
+                    access = OrgAccess(org_id=org_id, role=Role.OWNER, principal=principal)
+                    members_service.change_role(other, access, target.user_id, role)
+        real_lock(db, locked_org)
+
+    monkeypatch.setattr(account, "lock_org", transfer_then_lock)
+    with platform.database.transaction() as db:
+        user = db.get_one(User, heir.user_id)
+        with pytest.raises(ConflictError) as raised:
+            account.delete_account(
+                db,
+                platform,
+                user,
+                password=PASSWORD,
+                code=None,
+                recovery_code=None,
+                actor=Actor(user_id=user.id),
+                now=utcnow(),
+            )
+    assert interleaved == [org_id]
+    assert raised.value.code == "ownership_transfer_required"
+    with platform.database.transaction() as db:
+        roles = db.execute(
+            select(Membership.user_id, Membership.role).where(Membership.org_id == org_id)
+        ).all()
+    assert sorted((str(u), r) for u, r in roles) == sorted(
+        [(str(old_owner.user_id), "admin"), (str(heir.user_id), "owner")]
+    )
 
 
 def test_account_deletion_erases_personal_data_and_schedules_solo_orgs(
@@ -424,7 +488,12 @@ def test_org_deletion_removes_every_org_row_and_file_and_scrubs_audit_details(
     renamed = owner.browser.patch(f"/api/v1/orgs/{org_id}", {"name": "Renamed Trading Name"})
     assert renamed.status_code == 200, renamed.text
     slug = renamed.json()["slug"]
-    assert owner.browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug}).status_code == 202
+    assert (
+        owner.browser.delete(
+            f"/api/v1/orgs/{org_id}", {"confirm_slug": slug, "password": PASSWORD}
+        ).status_code
+        == 202
+    )
 
     # Batches of one row exercise the batched purge that runs before the final cascade.
     result = deletion.delete_organization(

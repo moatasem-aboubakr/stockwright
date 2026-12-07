@@ -112,7 +112,7 @@ CASES = [
         "/orgs/{org}",
         Role.OWNER,
         400,
-        body=lambda: {"confirm_slug": "not-it"},
+        body=lambda: {"confirm_slug": "not-it", "password": PASSWORD},
         allowed_code="confirmation_mismatch",
     ),
 ]
@@ -274,6 +274,46 @@ def test_revoked_or_expired_invitations_cannot_be_accepted(
         == "invalid_token"
     )
     assert owner.browser.get(f"/api/v1/orgs/{org_id}/invitations").json() == []
+
+
+def test_invitations_do_not_outlive_the_inviters_authority(
+    make_account: Callable[..., Account],
+    make_org: Callable[..., uuid.UUID],
+    platform: Platform,
+    settings: Any,
+    owner_conn: psycopg.Connection,
+) -> None:
+    owner, co_owner, admin = make_account("owner"), make_account("co-owner"), make_account("admin")
+    as_owner, as_analyst, as_viewer = make_account("x"), make_account("y"), make_account("z")
+    org_id = make_org(owner, {Role.OWNER: [co_owner], Role.ADMIN: [admin]})
+    owner_conn.execute("UPDATE organizations SET plan = 'business' WHERE id = %s", (org_id,))
+    invitations = f"/api/v1/orgs/{org_id}/invitations"
+    for inviter, invitee, role in (
+        (co_owner, as_owner, "owner"),
+        (co_owner, as_analyst, "analyst"),
+        (admin, as_viewer, "viewer"),
+    ):
+        assert inviter.browser.post(invitations, {"email": invitee.email, "role": role}).status_code == 201
+    run_jobs(platform)
+    outbox: Path = settings.email_outbox_dir
+    tokens = {
+        account.email: token_from(outbox_messages(outbox, account.email)[0], "/invitations/accept")
+        for account in (as_owner, as_analyst, as_viewer)
+    }
+    # The co-owner is demoted to admin and the admin is removed after inviting.
+    assert owner.browser.patch(_member_path(org_id, co_owner), {"role": "admin"}).status_code == 200
+    assert owner.browser.delete(_member_path(org_id, admin)).status_code == 204
+
+    def accept(account: Account) -> Any:
+        return account.browser.post("/api/v1/invitations/accept", {"token": tokens[account.email]})
+
+    assert error_code(accept(as_owner)) == "invalid_token"  # an admin can no longer grant ownership
+    assert error_code(accept(as_viewer)) == "invalid_token"  # the inviter is no longer a member
+    assert accept(as_analyst).status_code == 200  # an admin may still grant a non-owner role
+    members = {m["email"]: m["role"] for m in owner.browser.get(f"/api/v1/orgs/{org_id}/members").json()}
+    assert as_owner.email not in members
+    assert as_viewer.email not in members
+    assert members[as_analyst.email] == "analyst"
 
 
 def test_free_plan_limits_members_and_api_keys(

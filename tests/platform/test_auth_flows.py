@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from platform_support import (
 
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
+from stockwright.app.security import crypto
 
 NEW_PASSWORD = "a brand new passphrase"
 
@@ -66,8 +68,10 @@ def test_full_journey_register_verify_login_mfa_logout(
 
     setup = browser.post("/api/v1/auth/mfa/setup").json()
     authenticator = pyotp.TOTP(setup["secret"])
-    enabled = browser.post("/api/v1/auth/mfa/enable", {"code": authenticator.now()})
+    enabled = browser.post("/api/v1/auth/mfa/enable", {"password": PASSWORD, "code": authenticator.now()})
     assert enabled.status_code == 200
+    assert enabled.json()["csrf_token"] != browser.csrf  # the session was rotated
+    browser.csrf = enabled.json()["csrf_token"]
     recovery_codes = enabled.json()["recovery_codes"]
     assert len(recovery_codes) == 10
     stored = owner_conn.execute("SELECT mfa_secret_enc FROM users WHERE email = %s", (address,)).fetchone()
@@ -128,7 +132,9 @@ def test_mfa_can_be_disabled_with_password_and_code(make_account: Callable[..., 
     account = make_account()
     browser = account.browser
     authenticator = pyotp.TOTP(browser.post("/api/v1/auth/mfa/setup").json()["secret"])
-    codes = browser.post("/api/v1/auth/mfa/enable", {"code": authenticator.now()}).json()["recovery_codes"]
+    enabled = browser.post("/api/v1/auth/mfa/enable", {"password": PASSWORD, "code": authenticator.now()})
+    browser.csrf = enabled.json()["csrf_token"]
+    codes = enabled.json()["recovery_codes"]
     wrong_password = browser.post(
         "/api/v1/auth/mfa/disable", {"password": "not my password at all", "recovery_code": codes[0]}
     )
@@ -141,6 +147,41 @@ def test_mfa_can_be_disabled_with_password_and_code(make_account: Callable[..., 
     )
     assert browser.get("/api/v1/auth/me").json()["user"]["mfa_enabled"] is False
     assert browser.login(account.email).json()["mfa_required"] is False
+
+
+def test_totp_after_an_encryption_key_change_is_refused_like_a_wrong_code(
+    make_account: Callable[..., Account], owner_conn: psycopg.Connection
+) -> None:
+    """RUNBOOK §4: after SECRET_ENCRYPTION_KEY changes, TOTP codes are refused (4xx, not 500) and recovery
+    codes still let the user in to disable MFA."""
+    account = make_account()
+    browser = account.browser
+    authenticator = pyotp.TOTP(browser.post("/api/v1/auth/mfa/setup").json()["secret"])
+    enabled = browser.post("/api/v1/auth/mfa/enable", {"password": PASSWORD, "code": authenticator.now()})
+    browser.csrf = enabled.json()["csrf_token"]
+    codes = enabled.json()["recovery_codes"]
+    # What the application sees once the key has changed: a secret encrypted under a key it does not hold.
+    owner_conn.execute(
+        "UPDATE users SET mfa_secret_enc = %s WHERE email = %s",
+        (crypto.encrypt(os.urandom(32), b"old secret", b"other key"), account.email),
+    )
+    browser.post("/api/v1/auth/logout")
+
+    browser.login(account.email)
+    refused = browser.post("/api/v1/auth/login/mfa", {"code": authenticator.at(time.time() + 30)})
+    assert refused.status_code == 401, refused.text
+    assert error_code(refused) == "invalid_mfa_code"
+    completed = browser.post("/api/v1/auth/login/mfa", {"recovery_code": codes[0]})
+    assert completed.status_code == 200
+    browser.csrf = completed.json()["csrf_token"]
+    disable = browser.post("/api/v1/auth/mfa/disable", {"password": PASSWORD, "code": authenticator.now()})
+    assert error_code(disable) == "invalid_mfa_code"
+    assert (
+        browser.post(
+            "/api/v1/auth/mfa/disable", {"password": PASSWORD, "recovery_code": codes[1]}
+        ).status_code
+        == 204
+    )
 
 
 def test_registration_and_login_do_not_reveal_whether_an_account_exists(
@@ -316,7 +357,9 @@ def test_second_factor_checks_of_a_signed_in_user_are_rate_limited(
 ) -> None:
     browser = make_account().browser
     authenticator = pyotp.TOTP(browser.post("/api/v1/auth/mfa/setup").json()["secret"])
-    assert browser.post("/api/v1/auth/mfa/enable", {"code": authenticator.now()}).status_code == 200
+    enabled = browser.post("/api/v1/auth/mfa/enable", {"password": PASSWORD, "code": authenticator.now()})
+    assert enabled.status_code == 200
+    browser.csrf = enabled.json()["csrf_token"]
     # Enabling spent one attempt from the same bucket as the sign-in MFA step.
     for _ in range(int(settings.rate_limit_mfa_session.capacity) - 1):
         wrong = browser.post("/api/v1/auth/mfa/recovery-codes", {"code": _invalid_code(authenticator)})

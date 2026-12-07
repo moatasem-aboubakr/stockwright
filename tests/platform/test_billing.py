@@ -16,7 +16,7 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from platform_support import CLIENT_IP, ORIGIN, Account, Browser, error_code
+from platform_support import CLIENT_IP, ORIGIN, PASSWORD, Account, Browser, error_code, run_jobs
 from pydantic import SecretStr
 
 from stockwright.app.api.billing import stripe_http
@@ -25,9 +25,11 @@ from stockwright.app.context import Platform
 from stockwright.app.errors import PlanLimitExceededError
 from stockwright.app.main import create_app
 from stockwright.app.models import UsageMetric
-from stockwright.app.services import billing
+from stockwright.app.services import billing, deletion
 from stockwright.app.services.billing import Entitlement
 from stockwright.app.services.stripe import sign_payload
+from stockwright.app.worker.executors import InlineExecutor
+from stockwright.app.worker.runner import Worker
 
 WEBHOOK_SECRET = "whsec_test_secret"
 PRICE_TEAM = "price_team_test"
@@ -347,6 +349,100 @@ def test_checkout_is_refused_while_a_subscription_is_live(
     renewed = browser.post(f"/api/v1/orgs/{org_id}/billing/checkout", {"plan": "business"})
     assert renewed.status_code == 200
     assert len(fake_stripe.requests) == 1
+
+
+def test_checkout_paid_after_org_deletion_cancels_the_new_subscription(
+    paying_org: tuple[Browser, uuid.UUID],
+    fake_stripe: FakeStripe,
+    stripe_client: TestClient,
+    *,
+    platform: Platform,
+    settings: Settings,
+    owner_conn: psycopg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Checkout session opened before deletion stays payable; the subscription it starts is canceled."""
+    browser, org_id = paying_org
+    assert browser.post(f"/api/v1/orgs/{org_id}/billing/checkout", {"plan": "team"}).status_code == 200
+    slug = browser.get(f"/api/v1/orgs/{org_id}").json()["slug"]
+    deleted = browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug, "password": PASSWORD})
+    assert deleted.status_code == 202
+    run_jobs(platform)  # delete_org: no subscription stored yet, nothing to cancel
+    assert owner_conn.execute("SELECT count(*) FROM organizations WHERE id = %s", (org_id,)).fetchone() == (
+        0,
+    )
+
+    now, sub_id = int(time.time()), f"sub_{uuid.uuid4().hex}"
+    completed = event(
+        "checkout.session.completed",
+        {"client_reference_id": str(org_id), "customer": "cus_late", "subscription": sub_id},
+        created=now,
+    )
+    started = {**subscription(org_id, "active", sub_id=sub_id), "customer": "cus_late"}
+    assert send(stripe_client, completed).json() == {"status": "rejected"}
+    assert send(stripe_client, event("customer.subscription.created", started, created=now)).json() == {
+        "status": "rejected"
+    }
+    # Stripe's own cancellation notice queues nothing more.
+    canceled = event("customer.subscription.deleted", {**started, "status": "canceled"}, created=now + 1)
+    assert send(stripe_client, canceled).json() == {"status": "rejected"}
+    errors = owner_conn.execute(
+        "SELECT error FROM billing_events WHERE provider_event_id = ANY(%s)",
+        ([completed["id"], canceled["id"]],),
+    ).fetchall()
+    assert errors == [("deleted organization",), ("deleted organization",)]
+    jobs = owner_conn.execute(
+        "SELECT org_id, status FROM jobs "
+        "WHERE kind = 'cancel_orphaned_subscription' AND payload->>'subscription_id' = %s",
+        (sub_id,),
+    ).fetchall()
+    assert jobs == [(None, "queued")]
+
+    # The job cancels it through the Stripe API.
+    configured = settings.model_copy(update={"stripe_secret_key": SecretStr("sk_test_123")})
+    client_class = httpx.Client
+    monkeypatch.setattr(
+        deletion.httpx, "Client", lambda: client_class(transport=httpx.MockTransport(fake_stripe.handler))
+    )
+    before = len(fake_stripe.requests)
+    worker = Worker(
+        configured, platform.database, InlineExecutor(configured, platform.database), worker_id="test-billing"
+    )
+    while worker.run_once():
+        pass
+    calls = [(request.method, request.url.path) for request in fake_stripe.requests[before:]]
+    assert calls == [("DELETE", f"/v1/subscriptions/{sub_id}")]
+    assert owner_conn.execute(
+        "SELECT status FROM jobs WHERE payload->>'subscription_id' = %s", (sub_id,)
+    ).fetchall() == [("succeeded",)]
+
+
+def test_events_during_pending_deletion_cancel_only_subscriptions_delete_org_cannot_see(
+    paying_org: tuple[Browser, uuid.UUID], stripe_client: TestClient, owner_conn: psycopg.Connection
+) -> None:
+    browser, org_id = paying_org
+    now, old, new = int(time.time()), f"sub_{uuid.uuid4().hex}", f"sub_{uuid.uuid4().hex}"
+    linked = {"client_reference_id": str(org_id), "customer": "cus_old", "subscription": old}
+    assert send(stripe_client, event("checkout.session.completed", linked, created=now)).json() == {
+        "status": "processed"
+    }
+    slug = browser.get(f"/api/v1/orgs/{org_id}").json()["slug"]
+    deleted = browser.delete(f"/api/v1/orgs/{org_id}", {"confirm_slug": slug, "password": PASSWORD})
+    assert deleted.status_code == 202  # delete_org is queued, not run: it will cancel the stored one itself
+
+    stored = {**subscription(org_id, "active", sub_id=old), "customer": "cus_old"}
+    updated = send(stripe_client, event("customer.subscription.updated", stored, created=now + 1))
+    late = {"client_reference_id": str(org_id), "customer": "cus_old", "subscription": new}
+    completed = send(stripe_client, event("checkout.session.completed", late, created=now + 1))
+    assert updated.json() == completed.json() == {"status": "rejected"}
+    assert owner_conn.execute(
+        "SELECT provider_subscription_id FROM subscriptions WHERE org_id = %s", (org_id,)
+    ).fetchone() == (old,)
+    assert owner_conn.execute(
+        "SELECT payload->>'subscription_id' FROM jobs "
+        "WHERE kind = 'cancel_orphaned_subscription' AND payload->>'subscription_id' = ANY(%s)",
+        ([old, new],),
+    ).fetchall() == [(new,)]
 
 
 def test_provider_errors_surface_as_bad_gateway(

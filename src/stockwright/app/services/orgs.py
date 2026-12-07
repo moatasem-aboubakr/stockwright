@@ -12,9 +12,10 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from stockwright.app.context import Platform
 from stockwright.app.errors import BadRequestError, ForbiddenError, not_found
 from stockwright.app.models import ApiKey, Job, Membership, Organization, Plan, Role, Subscription, User
-from stockwright.app.services import audit
+from stockwright.app.services import audit, mfa
 from stockwright.app.services.access import OrgAccess
 from stockwright.app.services.audit import Actor, AuditAction
 from stockwright.app.services.jobs import enqueue
@@ -96,13 +97,31 @@ def rename_org(db: Session, access: OrgAccess, name: str) -> Organization:
     return org
 
 
-def request_deletion(db: Session, access: OrgAccess, *, confirm_slug: str, now: datetime) -> Job:
-    """Hide the organisation immediately and enqueue the cascade (``delete_org`` job)."""
+def request_deletion(
+    db: Session,
+    platform: Platform,
+    access: OrgAccess,
+    *,
+    confirm_slug: str,
+    password: str,
+    code: str | None,
+    recovery_code: str | None,
+    now: datetime,
+) -> Job:
+    """Hide the organisation immediately and enqueue the cascade (``delete_org`` job).
+
+    The slug only guards against mistakes (any member can read it), so the owner must also re-enter the
+    password and, with MFA on, a second factor: a stolen session alone cannot wipe the tenant.
+    """
     org = db.get(Organization, access.org_id, with_for_update=True)
     if org is None or org.deleted_at is not None:
         raise not_found("org")
     if confirm_slug != org.slug:
         raise BadRequestError("confirmation_mismatch", "Type the organisation's address to confirm deletion.")
+    user = access.principal.user
+    if user is None:
+        raise ForbiddenError("session_required", "Only a signed-in owner can delete the organisation.")
+    mfa.reauthenticate(db, platform, user, password=password, code=code, recovery_code=recovery_code, now=now)
     return schedule_deletion(db, org, actor=access.actor, now=now, reason="owner_request")
 
 

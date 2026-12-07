@@ -634,8 +634,10 @@ def test_auth_flows_never_log_secrets_addresses_or_ips(
     setup = browser.post("/api/v1/auth/mfa/setup").json()
     secrets.append(setup["secret"])
     authenticator = pyotp.TOTP(setup["secret"])
-    enabled = browser.post("/api/v1/auth/mfa/enable", {"code": authenticator.now()})
+    enabled = browser.post("/api/v1/auth/mfa/enable", {"password": PASSWORD, "code": authenticator.now()})
     assert enabled.status_code == 200
+    browser.csrf = enabled.json()["csrf_token"]
+    secrets.extend([browser.csrf, browser.client.cookies.get("sw_session") or ""])
     secrets.extend(enabled.json()["recovery_codes"])
 
     org = browser.post("/api/v1/orgs", {"name": "Log Check"})

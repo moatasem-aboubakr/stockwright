@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { getCsrfToken } from "../../api/csrf";
 import { ORG_A, makeMe, membership } from "../../test/fixtures";
 import { apiError, json, mockApi } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
@@ -9,9 +10,13 @@ import { renderApp } from "../../test/render";
 describe("security settings", () => {
   it("sets up MFA with a locally drawn QR code and shows recovery codes once", async () => {
     let enabled = false;
+    let sessionsListed = 0;
     const server = mockApi({
       "GET /api/v1/auth/me": () => json(200, makeMe(undefined, { mfa_enabled: enabled })),
-      "GET /api/v1/auth/sessions": () => json(200, []),
+      "GET /api/v1/auth/sessions": () => {
+        sessionsListed += 1;
+        return json(200, []);
+      },
       "POST /api/v1/auth/mfa/setup": () =>
         json(200, {
           secret: "JBSWY3DPEHPK3PXP",
@@ -19,10 +24,16 @@ describe("security settings", () => {
             "otpauth://totp/Stockwright:sam%40example.test?secret=JBSWY3DPEHPK3PXP&issuer=Stockwright",
         }),
       "POST /api/v1/auth/mfa/enable": (request) => {
-        if ((request.body as { code: string }).code !== "123456")
+        const body = request.body as { code: string; password: string };
+        if (body.password !== "my password")
+          return apiError(400, "invalid_password", "The password is incorrect.");
+        if (body.code !== "123456")
           return apiError(400, "invalid_mfa_code", "That code is not valid.");
         enabled = true;
-        return json(200, { recovery_codes: ["aaaa-bbbb-cc", "dddd-eeee-ff"] });
+        return json(200, {
+          recovery_codes: ["aaaa-bbbb-cc", "dddd-eeee-ff"],
+          csrf_token: "rotated-on-enable",
+        });
       },
     });
     renderApp("/settings/security");
@@ -39,10 +50,22 @@ describe("security settings", () => {
     );
 
     const code = within(dialog).getByLabelText("Enter the 6-digit code the app shows");
+    // Continue is replaced by the setup steps: focus moves to the code field, not to <body>.
+    expect(code).toHaveFocus();
     await userEvent.type(code, "12");
     await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
     expect(within(dialog).getByText("Enter the 6-digit code from your app.")).toBeInTheDocument();
+    // Turning MFA on asks for the password, so a stolen session cannot enrol its own authenticator.
+    expect(within(dialog).getByText("Enter your password.")).toBeInTheDocument();
+    expect(server.calls("POST /api/v1/auth/mfa/enable")).toHaveLength(0);
+    const password = within(dialog).getByLabelText("Confirm with your password");
+    await userEvent.type(password, "wrong password");
     await userEvent.clear(code);
+    await userEvent.type(code, "123456");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    expect(await within(dialog).findByText("The password is incorrect.")).toBeInTheDocument();
+    await userEvent.clear(password);
+    await userEvent.type(password, "my password");
     await userEvent.type(code, "654321");
     await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
     expect(await within(dialog).findByText("That code is not valid.")).toBeInTheDocument();
@@ -50,18 +73,43 @@ describe("security settings", () => {
       within(dialog).getByLabelText("Enter the 6-digit code the app shows"),
       "123456",
     );
+    const listedBeforeEnable = sessionsListed;
     await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
 
     const done = await screen.findByRole("dialog", { name: "Two-factor authentication is on" });
+    // The server rotated the session and ended the others: the new CSRF token is kept and the list reloads.
+    expect(getCsrfToken()).toBe("rotated-on-enable");
+    await waitFor(() => expect(sessionsListed).toBeGreaterThan(listedBeforeEnable));
     expect(within(done).getByRole("list", { name: "Recovery codes" })).toHaveTextContent(
       "aaaa-bbbb-cc",
     );
+    // The codes replace the form in the same dialog: focus moves to the dialog's action.
+    expect(within(done).getByRole("button", { name: "I've saved my codes" })).toHaveFocus();
     await userEvent.click(within(done).getByRole("button", { name: "I've saved my codes" }));
     expect(await screen.findByText("On")).toBeInTheDocument();
     expect(screen.queryByText("aaaa-bbbb-cc")).not.toBeInTheDocument();
     expect(server.calls("POST /api/v1/auth/mfa/enable").at(-1)?.headers.get("X-CSRF-Token")).toBe(
       "csrf-from-me",
     );
+  });
+
+  it("shows new recovery codes with focus on their action, and Escape closes them", async () => {
+    mockApi({
+      "GET /api/v1/auth/me": () => json(200, makeMe(undefined, { mfa_enabled: true })),
+      "GET /api/v1/auth/sessions": () => json(200, []),
+      "POST /api/v1/auth/mfa/recovery-codes": () =>
+        json(200, { recovery_codes: ["gggg-hhhh-ii", "jjjj-kkkk-ll"] }),
+    });
+    renderApp("/settings/security");
+    await userEvent.click(await screen.findByRole("button", { name: "New recovery codes" }));
+    const dialog = screen.getByRole("dialog", { name: "Generate new recovery codes" });
+    await userEvent.type(within(dialog).getByLabelText("Authentication code"), "123456");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Generate codes" }));
+    const done = await screen.findByRole("dialog", { name: "New recovery codes" });
+    expect(done).toHaveTextContent("gggg-hhhh-ii");
+    expect(within(done).getByRole("button", { name: "I've saved my codes" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("turns MFA off with password and a recovery code", async () => {

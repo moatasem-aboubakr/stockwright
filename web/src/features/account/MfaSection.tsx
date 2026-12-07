@@ -1,8 +1,10 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type SubmitEvent } from "react";
 
 import { api, unwrap, unwrapVoid } from "../../api/client";
+import { setCsrfToken } from "../../api/csrf";
 import { isApiError } from "../../api/errors";
+import { queryKeys } from "../../api/queryKeys";
 import { useAuth, useMe } from "../../auth/AuthContext";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
@@ -58,20 +60,30 @@ export function MfaSection() {
 function SetupDialog({ onClose }: { onClose: () => void }) {
   const me = useMe();
   const auth = useAuth();
-  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } =
-    useFormErrors<"code">();
+  const queryClient = useQueryClient();
+  const { formRef, fieldErrors, formError, summary, showErrors, showApiError } = useFormErrors<
+    "code" | "password"
+  >();
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
   const setup = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/auth/mfa/setup")),
   });
   const enable = useMutation({
     mutationFn: (value: string) =>
-      unwrap(api.POST("/api/v1/auth/mfa/enable", { body: { code: value } })),
-    onSuccess: (result) => setCodes(result.recovery_codes),
+      unwrap(api.POST("/api/v1/auth/mfa/enable", { body: { password, code: value } })),
+    onSuccess: async (result) => {
+      // The session was rotated and every other session ended (as for a password change).
+      setCsrfToken(result.csrf_token);
+      setPassword("");
+      setCodes(result.recovery_codes);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
     onError: (error) => {
       setCode("");
-      if (isApiError(error, "invalid_mfa_code")) showErrors({ code: error.message });
+      if (isApiError(error, "invalid_password")) showErrors({ password: error.message });
+      else if (isApiError(error, "invalid_mfa_code")) showErrors({ code: error.message });
       else showApiError(error);
     },
   });
@@ -84,8 +96,11 @@ function SetupDialog({ onClose }: { onClose: () => void }) {
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = code.replace(/\s+/g, "");
-    if (!/^\d{6}$/.test(value)) {
-      showErrors({ code: "Enter the 6-digit code from your app." });
+    const problems: Partial<Record<"code" | "password", string>> = {};
+    if (!/^\d{6}$/.test(value)) problems.code = "Enter the 6-digit code from your app.";
+    if (!password) problems.password = "Enter your password.";
+    if (Object.keys(problems).length > 0) {
+      showErrors(problems);
       return;
     }
     enable.mutate(value);
@@ -171,9 +186,20 @@ function SetupDialog({ onClose }: { onClose: () => void }) {
                 inputMode="numeric"
                 maxLength={10}
                 className="sw-field--code"
+                data-autofocus=""
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
                 error={fieldErrors.code}
+              />
+            </li>
+            <li>
+              <PasswordField
+                label="Confirm with your password"
+                description="You will be signed out on your other devices."
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                error={fieldErrors.password}
               />
             </li>
           </ol>

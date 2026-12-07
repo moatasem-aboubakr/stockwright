@@ -46,6 +46,7 @@ for _kind in (
     JobKind("send_email", heavy=False, timeout_seconds=60, max_attempts=5),
     JobKind("export_org", heavy=False, timeout_seconds=1800, max_attempts=3),
     JobKind("delete_org", heavy=False, timeout_seconds=1800, max_attempts=5),
+    JobKind("cancel_orphaned_subscription", heavy=False, timeout_seconds=120, max_attempts=5),
     JobKind("ingest_upload", heavy=False, timeout_seconds=1800, max_attempts=3),
     JobKind("rebuild_demand", heavy=False, timeout_seconds=1800, max_attempts=3),
     JobKind("backtest", heavy=True, timeout_seconds=6 * 3600, max_attempts=2),

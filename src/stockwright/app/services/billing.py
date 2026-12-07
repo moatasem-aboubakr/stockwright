@@ -25,7 +25,10 @@ from stockwright.app.errors import (
 )
 from stockwright.app.models import (
     ApiKey,
+    AuditLog,
     BillingEvent,
+    Job,
+    JobStatus,
     Membership,
     OneTimeToken,
     Organization,
@@ -39,6 +42,7 @@ from stockwright.app.models import (
 )
 from stockwright.app.services import audit
 from stockwright.app.services.access import OrgAccess
+from stockwright.app.services.jobs import enqueue
 from stockwright.app.services.stripe import StripeClient, verify_signature
 
 logger = logging.getLogger(__name__)
@@ -265,6 +269,22 @@ class EventRejectedError(Exception):
     """A well-formed event that cannot be applied; recorded with the reason and acknowledged."""
 
 
+class DeletedOrganizationError(EventRejectedError):
+    """The event names an organisation that was deleted here, or is being deleted.
+
+    A Checkout session opened before the deletion stays payable for up to 24 hours, so a subscription can
+    start after ``delete_org`` canceled the stored one; ``subscription_id`` is that live subscription
+    (``None`` when the event needs no cancellation, e.g. it reports one already canceled).
+    """
+
+    def __init__(self, subscription_id: str | None) -> None:
+        super().__init__("deleted organization")
+        self.subscription_id = subscription_id
+
+
+CANCEL_ORPHANED_SUBSCRIPTION = "cancel_orphaned_subscription"
+
+
 @dataclass(frozen=True, slots=True)
 class WebhookOutcome:
     status: str  # processed | duplicate | ignored | rejected
@@ -296,12 +316,40 @@ def handle_webhook(
     try:
         with db.begin_nested():
             outcome = _apply_event(db, settings, event)
+    except DeletedOrganizationError as exc:
+        outcome = WebhookOutcome("rejected", str(exc))
+        if exc.subscription_id is not None:
+            _queue_orphan_cancellation(db, exc.subscription_id, event["id"])
+        logger.warning(
+            "billing event for a deleted organization",
+            extra={"event_id": event["id"], "subscription_id": exc.subscription_id},
+        )
     except EventRejectedError as exc:
         outcome = WebhookOutcome("rejected", str(exc))
         logger.warning("billing event rejected", extra={"event_id": event["id"], "reason": str(exc)})
     record.processed_at = now
     record.error = outcome.detail if outcome.status == "rejected" else None
     return outcome
+
+
+def _queue_orphan_cancellation(db: Session, subscription_id: str, event_id: str) -> None:
+    """Cancel the subscription from a job (retried on provider errors), once per subscription."""
+    queued = db.scalar(
+        select(Job.id)
+        .where(
+            Job.kind == CANCEL_ORPHANED_SUBSCRIPTION,
+            Job.payload["subscription_id"].astext == subscription_id,
+            Job.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value, JobStatus.SUCCEEDED.value]),
+        )
+        .limit(1)
+    )
+    if queued is None:
+        enqueue(
+            db,
+            CANCEL_ORPHANED_SUBSCRIPTION,
+            org_id=None,
+            payload={"subscription_id": subscription_id, "event_id": event_id},
+        )
 
 
 def _parse_event(payload: bytes) -> dict[str, Any]:
@@ -348,26 +396,50 @@ def _org_uuid(value: object) -> uuid.UUID | None:
         return None
 
 
-def _locked_subscription(db: Session, org_id: uuid.UUID) -> Subscription:
+def _locked_subscription(db: Session, org_id: uuid.UUID, live_subscription_id: str | None) -> Subscription:
+    """Lock the organisation, then its subscription row; refuse organisations deleted or being deleted.
+
+    The organisation row is locked first, as ``schedule_deletion`` and ``delete_org`` do, so an event either
+    lands before the deletion request (and ``delete_org`` cancels the subscription it linked) or sees
+    ``deleted_at``. ``live_subscription_id`` is canceled if the organisation turns out to be deleted.
+    """
+    organization = db.get(Organization, org_id, with_for_update=True)
+    if organization is None:
+        # Audit entries outlive the organisation: they tell a deleted tenant from one this deployment never
+        # had (e.g. another environment sharing the Stripe account), whose subscriptions must not be touched.
+        deleted_here = db.scalar(
+            select(AuditLog.id)
+            .where(AuditLog.org_id == org_id, AuditLog.action == audit.AuditAction.ORG_DELETED.value)
+            .limit(1)
+        )
+        if deleted_here is not None:
+            raise DeletedOrganizationError(live_subscription_id)
+        raise EventRejectedError("unknown organization")
     subscription = db.get(Subscription, org_id, with_for_update=True)
+    if organization.deleted_at is not None:
+        stored = subscription.provider_subscription_id if subscription is not None else None
+        # delete_org cancels the stored subscription itself; only a newer one needs its own cancellation.
+        raise DeletedOrganizationError(None if live_subscription_id == stored else live_subscription_id)
     if subscription is None:
         raise EventRejectedError("unknown organization")
     return subscription
 
 
-def _find_subscription(db: Session, obj: dict[str, Any], subscription_id: str | None) -> Subscription:
+def _find_subscription(
+    db: Session, obj: dict[str, Any], subscription_id: str | None, live_subscription_id: str | None
+) -> Subscription:
     metadata = obj.get("metadata")
     org_id = _org_uuid(metadata.get("org_id")) if isinstance(metadata, dict) else None
     if org_id is not None:
-        return _locked_subscription(db, org_id)
+        return _locked_subscription(db, org_id, live_subscription_id)
     for column, value in (
         (Subscription.provider_subscription_id, subscription_id),
         (Subscription.provider_customer_id, obj.get("customer")),
     ):
         if isinstance(value, str):
-            found = db.scalars(select(Subscription).where(column == value).with_for_update()).one_or_none()
+            found = db.scalars(select(Subscription.org_id).where(column == value)).one_or_none()
             if found is not None:
-                return found
+                return _locked_subscription(db, found, live_subscription_id)
     raise EventRejectedError("unknown organization")
 
 
@@ -375,7 +447,8 @@ def _link_checkout(db: Session, obj: dict[str, Any]) -> WebhookOutcome:
     org_id = _org_uuid(obj.get("client_reference_id"))
     if org_id is None:
         raise EventRejectedError("checkout session without client_reference_id")
-    subscription = _locked_subscription(db, org_id)
+    started = obj.get("subscription") if isinstance(obj.get("subscription"), str) else None
+    subscription = _locked_subscription(db, org_id, started)
     if isinstance(obj.get("customer"), str):
         subscription.provider_customer_id = obj["customer"]
     if isinstance(obj.get("subscription"), str):
@@ -412,10 +485,11 @@ def _apply_subscription(
     subscription_id = obj.get("id") if isinstance(obj.get("id"), str) else None
     if subscription_id is None:
         raise EventRejectedError("subscription object without id")
-    subscription = _find_subscription(db, obj, subscription_id)
+    status = SubscriptionStatus.CANCELED if deleted else _STATUS_MAP.get(str(obj.get("status")))
+    live = None if status == SubscriptionStatus.CANCELED else subscription_id
+    subscription = _find_subscription(db, obj, subscription_id, live)
     if _is_stale(subscription, created):
         return WebhookOutcome("ignored", "older than the last applied event")
-    status = SubscriptionStatus.CANCELED if deleted else _STATUS_MAP.get(str(obj.get("status")))
     if status is None:
         # incomplete: the first payment has not succeeded yet; nothing changes until it resolves.
         return WebhookOutcome("ignored", f"subscription status {obj.get('status')} grants nothing")

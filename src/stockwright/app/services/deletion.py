@@ -112,6 +112,12 @@ def _purge_leaf_tables(database: Database, settings: Settings, org_id: uuid.UUID
     return total
 
 
+def cancel_orphaned_subscription(settings: Settings, subscription_id: str) -> bool:
+    """Cancel a Stripe subscription that started after its organisation was deleted (from a Checkout session
+    opened before the deletion); queued by the billing webhook. Returns ``False`` without a Stripe key."""
+    return _cancel_provider_subscription(settings, subscription_id)
+
+
 def _cancel_provider_subscription(settings: Settings, subscription_id: str | None) -> bool:
     if subscription_id is None or settings.stripe_secret_key is None:
         return False

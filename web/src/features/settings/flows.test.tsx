@@ -6,6 +6,7 @@ import type { Role } from "../../api/types";
 import { ORG_A, ORG_B, USER_ID, makeMe, membership } from "../../test/fixtures";
 import { apiError, json, mockApi, type Handler } from "../../test/mockApi";
 import { renderApp } from "../../test/render";
+import { useBrowserTimeZone } from "../../test/timezone";
 
 function signedIn(
   role: Role,
@@ -211,6 +212,17 @@ describe("billing", () => {
     });
   });
 
+  it("shows the usage period's first day for a browser west of UTC", async () => {
+    useBrowserTimeZone("America/Los_Angeles");
+    signedIn("owner", { "GET /api/v1/orgs/:org/billing": () => json(200, BILLING) });
+    renderApp(`/orgs/${ORG_A}/settings/billing`);
+    const expected = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(2026, 11, 1)));
+    expect(await screen.findByText(`Since ${expected}.`)).toBeInTheDocument();
+  });
+
   it("disables plan changes when the server has no billing provider", async () => {
     signedIn("owner", {
       "GET /api/v1/orgs/:org/billing": () => json(200, { ...BILLING, billing_available: false }),
@@ -353,7 +365,7 @@ describe("data export", () => {
 });
 
 describe("organisation deletion", () => {
-  it("requires typing the identifier and returns to the organisation list", async () => {
+  it("requires typing the identifier and the password, and returns to the organisation list", async () => {
     let deleted = false;
     const server = signedIn("owner", {
       "GET /api/v1/auth/me": () =>
@@ -386,14 +398,49 @@ describe("organisation deletion", () => {
     const dialog = screen.getByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "Delete organisation" });
     expect(confirm).toBeDisabled();
-    await userEvent.type(within(dialog).getByRole("textbox"), "acme-hardware");
+    await userEvent.type(within(dialog).getByLabelText(/to confirm/), "acme-hardware");
+    await userEvent.click(confirm);
+    // The slug only guards against mistakes; a stolen session must also know the password.
+    expect(await within(dialog).findAllByText("Enter your password.")).not.toHaveLength(0);
+    expect(server.calls("DELETE /api/v1/orgs/:org")).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText("Your password"), "my password");
     await userEvent.click(confirm);
     await waitFor(() => expect(router.state.location.pathname).toBe("/orgs"));
     expect(server.calls("DELETE /api/v1/orgs/:org")[0]?.body).toEqual({
       confirm_slug: "acme-hardware",
+      password: "my password",
     });
     expect(await screen.findByText("Acme Hardware is being deleted")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Acme Hardware/ })).not.toBeInTheDocument();
+  });
+
+  it("asks for the second factor when MFA is on and shows a wrong password next to the field", async () => {
+    let attempts = 0;
+    const server = signedIn("owner", {
+      "GET /api/v1/auth/me": () =>
+        json(200, makeMe([membership(ORG_A, "owner")], { mfa_enabled: true })),
+      "DELETE /api/v1/orgs/:org": () => {
+        attempts += 1;
+        return apiError(400, "invalid_password", "The password is incorrect.");
+      },
+    });
+    renderApp(`/orgs/${ORG_A}/settings/delete`);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete organisation" }));
+    const dialog = screen.getByRole("alertdialog");
+    await userEvent.type(within(dialog).getByLabelText(/to confirm/), "acme-hardware");
+    await userEvent.type(within(dialog).getByLabelText("Your password"), "wrong password");
+    await userEvent.type(
+      within(dialog).getByLabelText("Authentication or recovery code"),
+      "123456",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete organisation" }));
+    expect(await within(dialog).findAllByText("The password is incorrect.")).not.toHaveLength(0);
+    expect(attempts).toBe(1);
+    expect(server.calls("DELETE /api/v1/orgs/:org")[0]?.body).toEqual({
+      confirm_slug: "acme-hardware",
+      password: "wrong password",
+      code: "123456",
+    });
   });
 });
 

@@ -10,11 +10,13 @@ from fastapi import APIRouter, Query, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, StringConstraints
 
+from stockwright.app.api.auth import Password, RecoveryCode, TotpCode
 from stockwright.app.api.deps import (
     AdminAccess,
     DbDep,
     NowDep,
     OwnerAccess,
+    PlatformDep,
     SettingsDep,
     UserDep,
     ViewerAccess,
@@ -53,6 +55,9 @@ class UpdateOrgRequest(BaseModel):
 
 class DeleteOrgRequest(BaseModel):
     confirm_slug: str
+    password: Password
+    code: TotpCode | None = None
+    recovery_code: RecoveryCode | None = None
 
 
 class MemberView(BaseModel):
@@ -123,8 +128,20 @@ def update_org(body: UpdateOrgRequest, access: AdminAccess, db: DbDep) -> OrgVie
 
 
 @router.delete("/orgs/{org_id}", status_code=status.HTTP_202_ACCEPTED, response_model=JobView)
-def delete_org(body: DeleteOrgRequest, access: OwnerAccess, db: DbDep, now: NowDep) -> JobView:
-    return JobView.of(orgs.request_deletion(db, access, confirm_slug=body.confirm_slug, now=now))
+def delete_org(
+    body: DeleteOrgRequest, access: OwnerAccess, db: DbDep, platform: PlatformDep, now: NowDep
+) -> JobView:
+    job = orgs.request_deletion(
+        db,
+        platform,
+        access,
+        confirm_slug=body.confirm_slug,
+        password=body.password,
+        code=body.code,
+        recovery_code=body.recovery_code,
+        now=now,
+    )
+    return JobView.of(job)
 
 
 @router.get("/orgs/{org_id}/members", response_model=list[MemberView])

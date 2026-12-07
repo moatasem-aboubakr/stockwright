@@ -47,6 +47,8 @@ test("two-factor enrolment, then sign-in with a TOTP code and with a recovery co
     secret = (await dialog.getByLabel("Or enter this key by hand").inputValue()).replace(/\s/g, "");
     expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
     await expectNoAxeViolations(page);
+    // Enabling asks for the password (a stolen session alone cannot enrol an authenticator).
+    await dialog.getByLabel("Confirm with your password").fill(user.password);
     // A wrong code is refused and nothing is enabled.
     await dialog.getByLabel("Enter the 6-digit code the app shows").fill("000000");
     await dialog.getByRole("button", { name: "Turn on" }).click();

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -12,13 +13,16 @@ from sqlalchemy.orm import Session
 from stockwright.app.config import Settings
 from stockwright.app.context import Platform
 from stockwright.app.errors import BadRequestError, ConflictError
-from stockwright.app.models import MfaRecoveryCode, User
-from stockwright.app.security import crypto, totp
+from stockwright.app.models import MfaRecoveryCode, User, UserSession
+from stockwright.app.security import crypto, sessions, totp
+from stockwright.app.security.sessions import IssuedSession
 from stockwright.app.security.tokens import sha256
 from stockwright.app.services import audit, notifications
 from stockwright.app.services.audit import Actor, AuditAction
 
 SecondFactor = Literal["totp", "recovery_code"]
+
+logger = logging.getLogger(__name__)
 
 
 def _associated_data(user: User) -> bytes:
@@ -48,7 +52,14 @@ def begin_setup(db: Session, settings: Settings, user: User) -> Enrolment:
 
 
 def verify_totp(db: Session, settings: Settings, user: User, code: str, *, now: datetime) -> bool:
-    step = totp.matching_step(_secret(settings, user), code, now.timestamp(), user.mfa_last_step)
+    try:
+        secret = _secret(settings, user)
+    except crypto.DecryptionError:
+        # Typically SECRET_ENCRYPTION_KEY changed (there is no dual-key decryption). No code can match, so the
+        # attempt is refused like a wrong code; the user signs in with a recovery code (RUNBOOK §4).
+        logger.warning("mfa secret could not be decrypted", extra={"user_id": str(user.id)})
+        return False
+    step = totp.matching_step(secret, code, now.timestamp(), user.mfa_last_step)
     if step is None:
         return False
     # Conditional update: of two concurrent requests presenting the same code, only one advances the step.
@@ -117,20 +128,77 @@ def limit_reauthentication(platform: Platform, user: User, *, password: bool, se
         platform.limiter.enforce("login_account", user.email, settings.rate_limit_login_account)
 
 
+def reauthenticate(
+    db: Session,
+    platform: Platform,
+    user: User,
+    *,
+    password: str,
+    code: str | None,
+    recovery_code: str | None,
+    now: datetime,
+) -> None:
+    """Re-check the signed-in user's password, and second factor when MFA is on, before a destructive action.
+
+    A session cookie alone is not enough for actions that cannot be undone (deleting the account or an
+    organisation): whoever holds a stolen session must still know the password and, with MFA, a fresh code.
+    """
+    mfa_on = user.mfa_enabled_at is not None
+    limit_reauthentication(platform, user, password=True, second_factor=mfa_on)
+    if not platform.passwords.verify(user.password_hash, password):
+        raise BadRequestError("invalid_password", "The password is incorrect.")
+    if (
+        mfa_on
+        and verify_second_factor(db, platform.settings, user, code=code, recovery_code=recovery_code, now=now)
+        is None
+    ):
+        raise invalid_code()
+
+
+@dataclass(frozen=True, slots=True)
+class Enabled:
+    recovery_codes: list[str]
+    session: IssuedSession
+
+
 def enable(
-    db: Session, platform: Platform, user: User, code: str, *, actor: Actor, now: datetime
-) -> list[str]:
-    """Confirm enrolment with a first code; returns the recovery codes (shown once)."""
+    db: Session,
+    platform: Platform,
+    user: User,
+    session_row: UserSession,
+    *,
+    password: str,
+    code: str,
+    actor: Actor,
+    now: datetime,
+) -> Enabled:
+    """Confirm enrolment with the current password and a first code; returns the recovery codes (shown once).
+
+    The password check stops the holder of a stolen session from enrolling their own authenticator and so
+    locking the owner out. Every other session of the user is revoked and the current one rotated, as for a
+    password change, so a session taken before MFA was turned on does not outlive it.
+    """
     if user.mfa_enabled_at is not None:
         raise ConflictError("mfa_already_enabled", "MFA is already enabled.")
-    limit_reauthentication(platform, user, password=False, second_factor=True)
+    limit_reauthentication(platform, user, password=True, second_factor=True)
+    if not platform.passwords.verify(user.password_hash, password):
+        raise BadRequestError("invalid_password", "The password is incorrect.")
     if not verify_totp(db, platform.settings, user, code, now=now):
         raise invalid_code()
     user.mfa_enabled_at = now
     codes = _replace_recovery_codes(db, user)
-    audit.record(db, AuditAction.MFA_ENABLED, actor=actor, target_type="user", target_id=user.id)
+    revoked = sessions.revoke_user_sessions(db, user.id, now=now, except_session_id=session_row.id)
+    issued = sessions.rotate_session(db, platform.settings, session_row, now=now)
+    audit.record(
+        db,
+        AuditAction.MFA_ENABLED,
+        actor=actor,
+        target_type="user",
+        target_id=user.id,
+        details={"other_sessions_revoked": revoked},
+    )
     notifications.security_notice(db, user.id, "two-factor authentication enabled")
-    return codes
+    return Enabled(recovery_codes=codes, session=issued)
 
 
 def disable(

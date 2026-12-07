@@ -117,9 +117,90 @@ def test_revocation_and_logout_are_server_side(
 def _enable_mfa(account: Account) -> tuple[pyotp.TOTP, list[str]]:
     secret = account.browser.post(f"{API}/auth/mfa/setup").json()["secret"]
     totp = pyotp.TOTP(secret)
-    enabled = account.browser.post(f"{API}/auth/mfa/enable", {"code": totp.now()})
+    enabled = account.browser.post(f"{API}/auth/mfa/enable", {"password": PASSWORD, "code": totp.now()})
     assert enabled.status_code == 200, enabled.text
+    account.browser.csrf = enabled.json()["csrf_token"]
     return totp, enabled.json()["recovery_codes"]
+
+
+def test_a_stolen_session_cannot_enrol_its_own_authenticator_without_the_password(
+    make_account: Callable[..., Account], new_browser: Callable[[], Browser]
+) -> None:
+    """AUTHN-18: the holder of a session cookie and CSRF token, without the password, cannot turn on MFA
+    with an authenticator of their own (and so receive the recovery codes and lock the owner out)."""
+    account = make_account("enrol")
+    stolen = account.browser
+    totp = pyotp.TOTP(stolen.post(f"{API}/auth/mfa/setup").json()["secret"])
+    assert stolen.post(f"{API}/auth/mfa/enable", {"code": totp.now()}).status_code == 422
+    wrong = stolen.post(f"{API}/auth/mfa/enable", {"password": "not the password at all", "code": totp.now()})
+    assert error_code(wrong) == "invalid_password"
+    assert "recovery_codes" not in wrong.json()
+    assert stolen.get(f"{API}/auth/me").json()["user"]["mfa_enabled"] is False
+    owner = new_browser()
+    assert owner.login(account.email).json()["mfa_required"] is False
+    assert owner.get(f"{API}/auth/me").status_code == 200
+
+
+def test_enabling_mfa_rotates_the_session_and_ends_every_other_one(
+    make_account: Callable[..., Account], new_browser: Callable[[], Browser]
+) -> None:
+    """AUTHN-19: sessions created before MFA was turned on (an attacker's, or a copy of the current cookie)
+    do not outlive it, as after a password change."""
+    account = make_account("enable-revokes")
+    older = new_browser()
+    assert older.login(account.email).status_code == 200
+    copy = new_browser()
+    copy.client.cookies.set("sw_session", account.browser.client.cookies.get("sw_session"))
+    copy.csrf = account.browser.csrf
+    browser = account.browser
+    totp = pyotp.TOTP(browser.post(f"{API}/auth/mfa/setup").json()["secret"])
+    enabled = browser.post(f"{API}/auth/mfa/enable", {"password": PASSWORD, "code": totp.now()})
+    assert enabled.status_code == 200, enabled.text
+    for stale in (older, copy):
+        me = stale.get(f"{API}/auth/me")
+        assert me.status_code == 401
+        assert error_code(me) == "not_authenticated"
+        assert stale.post(f"{API}/orgs", {"name": "Stale"}).status_code in (401, 403)
+    new_csrf = enabled.json()["csrf_token"]
+    assert new_csrf != browser.csrf
+    assert error_code(browser.post(f"{API}/orgs", {"name": "Old token"})) == "csrf_failed"
+    browser.csrf = new_csrf
+    assert browser.get(f"{API}/auth/me").status_code == 200
+    assert browser.post(f"{API}/orgs", {"name": "After enable"}).status_code == 201
+
+
+def test_a_stolen_session_cannot_delete_an_organisation_without_reauthenticating(
+    make_account: Callable[..., Account],
+    make_org: Callable[..., uuid.UUID],
+    platform: Platform,
+    owner_conn: psycopg.Connection,
+) -> None:
+    """AUTHN-20: the slug any member can read is a typo guard, not authorisation. Deleting the organisation
+    (irreversible: the cascade removes every tenant row) needs the owner's password and, with MFA on, a code,
+    as account deletion does."""
+    owner = make_account("org-delete")
+    totp, _ = _enable_mfa(owner)
+    org_id = make_org(owner, name="Victim Shop")
+    stolen = owner.browser
+    slug = stolen.get(f"{API}/orgs/{org_id}").json()["slug"]
+    url = f"{API}/orgs/{org_id}"
+    assert stolen.delete(url, {"confirm_slug": slug}).status_code == 422
+    assert error_code(stolen.delete(url, {"confirm_slug": slug, "password": "not the password"})) == (
+        "invalid_password"
+    )
+    assert error_code(stolen.delete(url, {"confirm_slug": slug, "password": PASSWORD})) == "invalid_mfa_code"
+    assert error_code(stolen.delete(url, {"confirm_slug": "not-it", "password": PASSWORD})) == (
+        "confirmation_mismatch"
+    )
+    run_jobs(platform)
+    assert stolen.get(url).status_code == 200
+    assert owner_conn.execute("SELECT count(*) FROM organizations WHERE id = %s", (org_id,)).fetchone() == (
+        1,
+    )
+    # The owner, who knows the password and holds the second factor, can still delete it.
+    accepted = stolen.delete(url, {"confirm_slug": slug, "password": PASSWORD, "code": _next_step_code(totp)})
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["kind"] == "delete_org"
 
 
 def _next_step_code(totp: pyotp.TOTP) -> str:

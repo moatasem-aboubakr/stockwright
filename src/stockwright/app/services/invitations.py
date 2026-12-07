@@ -107,6 +107,17 @@ def revoke_invitation(db: Session, access: OrgAccess, invitation_id: uuid.UUID) 
     )
 
 
+def _creator_may_still_grant(
+    db: Session, org_id: uuid.UUID, created_by: uuid.UUID | None, role: Role
+) -> bool:
+    if created_by is None:
+        return False
+    membership = db.get(Membership, (org_id, created_by))
+    if membership is None:
+        return False
+    return Role(membership.role).at_least(Role.OWNER if role == Role.OWNER else Role.ADMIN)
+
+
 def accept_invitation(db: Session, principal: Principal, *, token: str, now: datetime) -> Organization:
     user = principal.user
     if user is None:
@@ -131,6 +142,10 @@ def accept_invitation(db: Session, principal: Principal, *, token: str, now: dat
             "invitation_email_mismatch", "This invitation was sent to a different e-mail address."
         )
     lock_org(db, org.id)
+    # The creator's authority is re-checked under the org lock: an invitation must not outlive the
+    # inviter's right to grant its role (removal, demotion or account deletion revokes it).
+    if not _creator_may_still_grant(db, org.id, invitation.created_by, Role(invitation.role)):
+        raise invalid_token()
     invitation.used_at = now
     if db.get(Membership, (org.id, user.id)) is None:
         db.add(Membership(org_id=org.id, user_id=user.id, role=invitation.role))

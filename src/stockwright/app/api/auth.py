@@ -121,6 +121,16 @@ class CodeRequest(BaseModel):
     code: TotpCode
 
 
+class MfaEnableRequest(BaseModel):
+    password: Password
+    code: TotpCode
+
+
+class MfaEnableResponse(BaseModel):
+    recovery_codes: list[str]
+    csrf_token: str
+
+
 class MfaDisableRequest(BaseModel):
     password: Password
     code: TotpCode | None = None
@@ -303,12 +313,28 @@ def mfa_setup(signed_in: UserDep, db: DbDep, platform: PlatformDep) -> MfaSetupR
     return MfaSetupResponse(secret=enrolment.secret, otpauth_uri=enrolment.otpauth_uri)
 
 
-@router.post("/mfa/enable", response_model=RecoveryCodesResponse)
+@router.post("/mfa/enable", response_model=MfaEnableResponse)
 def mfa_enable(
-    body: CodeRequest, signed_in: UserDep, db: DbDep, platform: PlatformDep, now: NowDep
-) -> RecoveryCodesResponse:
-    codes = mfa.enable(db, platform, signed_in.user, body.code, actor=signed_in.actor, now=now)
-    return RecoveryCodesResponse(recovery_codes=codes)
+    *,
+    body: MfaEnableRequest,
+    signed_in: UserDep,
+    response: Response,
+    db: DbDep,
+    platform: PlatformDep,
+    now: NowDep,
+) -> MfaEnableResponse:
+    enabled = mfa.enable(
+        db,
+        platform,
+        signed_in.user,
+        signed_in.session,
+        password=body.password,
+        code=body.code,
+        actor=signed_in.actor,
+        now=now,
+    )
+    sessions.set_session_cookie(response, platform.settings, enabled.session, now=now)
+    return MfaEnableResponse(recovery_codes=enabled.recovery_codes, csrf_token=enabled.session.csrf_token)
 
 
 @router.post("/mfa/disable", status_code=status.HTTP_204_NO_CONTENT)

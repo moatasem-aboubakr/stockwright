@@ -146,7 +146,8 @@ and that none of those secrets, by value or by column name, appear in the archiv
 
 ### 6.2 Organisation deletion (erasure)
 
-An owner deletes the organisation (`DELETE /api/v1/orgs/{org_id}` with `confirm_slug`). It is hidden and its
+An owner deletes the organisation (`DELETE /api/v1/orgs/{org_id}` with `confirm_slug`, re-entering the password
+and, with MFA on, a second factor). It is hidden and its
 API keys revoked at once; the `delete_org` job then:
 
 1. cancels the Stripe subscription (when configured);

@@ -129,7 +129,10 @@ def test_api_keys_cannot_escalate(
     assert error_code(script.get(f"{API}/orgs/{org_id}/catalog", headers=bearer(read))) == "invalid_api_key"
     # Deleting the organisation revokes its keys at once (before the delete_org job runs).
     slug = owner.browser.get(f"{API}/orgs/{org_id}").json()["slug"]
-    assert owner.browser.delete(f"{API}/orgs/{org_id}", {"confirm_slug": slug}).status_code == 202
+    assert (
+        owner.browser.delete(f"{API}/orgs/{org_id}", {"confirm_slug": slug, "password": PASSWORD}).status_code
+        == 202
+    )
     assert (
         error_code(script.post(f"{API}/ingest/orders", content=b"a\n", headers=bearer(ingest)))
         == "invalid_api_key"

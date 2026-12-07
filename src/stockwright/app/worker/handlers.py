@@ -1,4 +1,4 @@
-"""Platform job handlers: ``send_email``, ``export_org``, ``delete_org``."""
+"""Platform job handlers: ``send_email``, ``export_org``, ``delete_org``, ``cancel_orphaned_subscription``."""
 
 from __future__ import annotations
 
@@ -41,6 +41,17 @@ def delete_org(ctx: JobContext) -> dict[str, Any]:
         raise PermanentJobError(str(exc)) from exc
 
 
+def cancel_orphaned_subscription(ctx: JobContext) -> dict[str, Any]:
+    subscription_id = ctx.payload.get("subscription_id")
+    if not isinstance(subscription_id, str) or not subscription_id:
+        raise PermanentJobError("cancel_orphaned_subscription payload needs a subscription_id")
+    if ctx.settings.stripe_secret_key is None:
+        # Fail visibly: the customer is being billed for a deleted organisation until someone cancels it.
+        raise PermanentJobError(f"Stripe is not configured; cancel {subscription_id} in the Stripe dashboard")
+    return {"canceled": deletion.cancel_orphaned_subscription(ctx.settings, subscription_id)}
+
+
 register("send_email", send_email)
 register("export_org", export_org)
 register("delete_org", delete_org)
+register("cancel_orphaned_subscription", cancel_orphaned_subscription)

@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from stockwright.app.context import Platform
-from stockwright.app.errors import BadRequestError, ConflictError, not_found
+from stockwright.app.errors import ConflictError, not_found
 from stockwright.app.models import (
     Membership,
     MfaRecoveryCode,
@@ -73,24 +73,22 @@ def delete_account(
     is the sole owner alongside other members block the deletion until ownership is transferred. Returns the
     ids of organisations scheduled for deletion.
     """
-    mfa.limit_reauthentication(platform, user, password=True, second_factor=user.mfa_enabled_at is not None)
-    if not platform.passwords.verify(user.password_hash, password):
-        raise BadRequestError("invalid_password", "The password is incorrect.")
-    if (
-        user.mfa_enabled_at is not None
-        and mfa.verify_second_factor(
-            db, platform.settings, user, code=code, recovery_code=recovery_code, now=now
-        )
-        is None
-    ):
-        raise mfa.invalid_code()
+    mfa.reauthenticate(db, platform, user, password=password, code=code, recovery_code=recovery_code, now=now)
 
-    memberships = list(db.scalars(select(Membership).where(Membership.user_id == user.id)))
+    org_ids = sorted(db.scalars(select(Membership.org_id).where(Membership.user_id == user.id)))
     blocking: list[str] = []
     solo_orgs: list[Organization] = []
-    for membership in sorted(memberships, key=lambda m: m.org_id):
-        lock_org(db, membership.org_id)
-        org = db.get_one(Organization, membership.org_id)
+    for org_id in org_ids:
+        lock_org(db, org_id)
+        # Read the role only under the lock: a concurrent ownership transfer may have made this user the
+        # sole owner (or removed them) since the query above, and a stale role would let the deletion
+        # remove the organisation's last owner.
+        role = db.scalar(
+            select(Membership.role).where(Membership.org_id == org_id, Membership.user_id == user.id)
+        )
+        if role is None:
+            continue
+        org = db.get_one(Organization, org_id)
         if org.deleted_at is not None:
             continue
         member_count = db.scalar(
@@ -98,7 +96,7 @@ def delete_account(
         )
         if member_count == 1:
             solo_orgs.append(org)
-        elif membership.role == Role.OWNER.value and owner_count(db, org.id) == 1:
+        elif role == Role.OWNER.value and owner_count(db, org.id) == 1:
             blocking.append(str(org.id))
     if blocking:
         raise ConflictError(
