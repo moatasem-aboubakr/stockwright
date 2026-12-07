@@ -44,7 +44,7 @@ x-app: &app
 services:
   postgres:
     <<: *hardening
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     # The entrypoint starts as root to prepare PGDATA, then drops to the postgres user.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     restart: unless-stopped
@@ -202,7 +202,7 @@ services:
   backup:
     <<: *hardening
     profiles: [ops]
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     # Same uid as the application so the artifact volume is readable without extra capabilities.
     user: "10001:10001"
     entrypoint: ["/bin/bash", "/opt/stockwright/backup/backup.sh"]
@@ -233,7 +233,7 @@ services:
   restore:
     <<: *hardening
     profiles: [ops]
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     user: "10001:10001"
     entrypoint: ["/bin/bash", "/opt/stockwright/backup/restore.sh"]
     restart: "no"
