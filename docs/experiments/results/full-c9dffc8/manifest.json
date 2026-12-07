@@ -1,0 +1,668 @@
+{
+  "config": {
+    "backtest": {
+      "calibration_window": 8,
+      "min_bin_size": 50,
+      "refit_every": 4,
+      "tracking_step": 0.05,
+      "variants": [
+        "none",
+        "global",
+        "mondrian",
+        "tracking"
+      ]
+    },
+    "calendar": {
+      "expected_closures": [
+        "2009-12-28",
+        "2010-12-27"
+      ],
+      "expected_panel_end": "2011-11-28",
+      "expected_panel_start": "2009-12-07",
+      "first_origin": "2011-04-25",
+      "horizon": 8,
+      "n_origins": 24,
+      "splits": {
+        "confirmation": 4,
+        "development": 12,
+        "warmup": 8
+      }
+    },
+    "decisions": {
+      "autocorrelation_shrinkage": 10.0,
+      "h1_cover_weeks": 4,
+      "merchant_cover_weeks": [
+        2,
+        3,
+        4,
+        6,
+        8
+      ],
+      "merchant_lookback_weeks": 8,
+      "n_bootstrap": 10000,
+      "n_paths": 1000,
+      "review_period": 1,
+      "sensitivity": {
+        "holding_rates": [
+          0.15,
+          0.25,
+          0.35
+        ],
+        "unit_cost_factors": [
+          0.5,
+          0.6,
+          0.7
+        ]
+      },
+      "service_levels": [
+        0.5,
+        0.7,
+        0.8,
+        0.9,
+        0.95,
+        0.98
+      ]
+    },
+    "description": "The full pre-registered protocol (docs/experiments/PREREGISTRATION.md). Runs on Kaggle, not on a laptop.",
+    "gate": {
+      "alpha": 0.05,
+      "arm_a": "lightgbm",
+      "arm_b": "lightgbm_seed2",
+      "block": 3,
+      "improvements": [
+        0.05,
+        0.1
+      ],
+      "lineage_first_window": 6,
+      "lineage_step": 2,
+      "max_false_promotion_rate": 0.05,
+      "n_boot": 5000,
+      "n_replays": 500
+    },
+    "mode": "full",
+    "models": [
+      {
+        "label": "naive",
+        "name": "naive"
+      },
+      {
+        "label": "seasonal_naive",
+        "name": "seasonal_naive"
+      },
+      {
+        "label": "moving_average",
+        "name": "moving_average"
+      },
+      {
+        "label": "croston_sba",
+        "name": "croston_sba"
+      },
+      {
+        "label": "tsb",
+        "name": "tsb"
+      },
+      {
+        "label": "ets",
+        "name": "ets"
+      },
+      {
+        "label": "lightgbm",
+        "name": "lightgbm",
+        "params": {
+          "num_threads": 4
+        }
+      },
+      {
+        "label": "lightgbm_seed2",
+        "name": "lightgbm",
+        "params": {
+          "num_threads": 4,
+          "seed": 20261208
+        },
+        "role": "gate_arm"
+      },
+      {
+        "label": "chronos2",
+        "name": "chronos2",
+        "params": {
+          "batch_size": 256
+        },
+        "tsfm": true,
+        "weights": {
+          "repo": "amazon/chronos-2",
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        }
+      },
+      {
+        "label": "chronos_bolt_small",
+        "name": "chronos_bolt_small",
+        "params": {
+          "batch_size": 256
+        },
+        "tsfm": true,
+        "weights": {
+          "repo": "amazon/chronos-bolt-small",
+          "revision": "772f3d25d38aec6d914c8949dab4462e2d46f5d8"
+        }
+      }
+    ],
+    "name": "preregistered-full",
+    "ops": {
+      "block_rows": 50,
+      "burst_share": 0.25,
+      "date_offsets_days": [
+        365,
+        -90,
+        60,
+        730
+      ],
+      "duplicate_orders": 5,
+      "n_trials": 20,
+      "upload_weeks": 8,
+      "weekly_cycle_service_level": 0.95
+    },
+    "scoring": {
+      "alpha": 0.05,
+      "baseline": "seasonal_naive",
+      "confidence": 0.95,
+      "coverage_tolerance_pp": 3.0,
+      "h2_intervals": [
+        80,
+        95
+      ],
+      "n_bootstrap": 10000,
+      "pit_bins": 10,
+      "skill_ratio_clip": [
+        0.01,
+        100.0
+      ],
+      "uncalibrated_report_models": [
+        "lightgbm",
+        "chronos2"
+      ]
+    },
+    "seed": 20261207,
+    "selection": {
+      "champion_scope": "per_tenant"
+    },
+    "sku_filter": {
+      "expected_classes": {
+        "erratic": 836,
+        "intermittent": 173,
+        "lumpy": 1666,
+        "smooth": 100
+      },
+      "expected_count": 2775,
+      "max_skus": null,
+      "min_history_weeks": 52,
+      "min_nonzero_weeks": 12
+    },
+    "tenancy": {
+      "holding_rate": 0.25,
+      "lead_time_max_weeks": 6,
+      "n_tenants": 3,
+      "profiles": {
+        "T0": {
+          "lead_time_cv": 0.3,
+          "lead_time_mean_weeks": 1.5,
+          "profile": "domestic"
+        },
+        "T1": {
+          "lead_time_cv": 0.4,
+          "lead_time_mean_weeks": 2.5,
+          "profile": "mixed"
+        },
+        "T2": {
+          "lead_time_cv": 0.5,
+          "lead_time_mean_weeks": 4.0,
+          "profile": "import"
+        }
+      },
+      "unit_cost_factor": 0.6
+    }
+  },
+  "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+  "config_name": "preregistered-full",
+  "config_source": "experiments/config/full.json",
+  "created_at": "2026-12-07T16:01:32+00:00",
+  "data_sha256": {
+    "online_retail_ii.parquet": "17da44a4d48255efc31e67c4bd118b4b80cd615a4ef530fc8d41d8516af589f0"
+  },
+  "deviations": [
+    {
+      "description": "Syntetos-Boylan class counts of the selected SKUs at the first origin differ.",
+      "expected": {
+        "erratic": 836,
+        "intermittent": 173,
+        "lumpy": 1666,
+        "smooth": 100
+      },
+      "id": "sku_class_counts",
+      "kind": "data",
+      "observed": {
+        "erratic": 821,
+        "intermittent": 162,
+        "lumpy": 1659,
+        "smooth": 97
+      },
+      "section": "2.2",
+      "stage": "prepare"
+    },
+    {
+      "description": "The SKU filter recomputed by the pipeline selects a different number of SKUs than the count computed at freeze time; the pipeline follows the library's recomputation.",
+      "expected": 2775,
+      "id": "sku_filter_count",
+      "kind": "data",
+      "observed": 2739,
+      "section": "2.2",
+      "stage": "prepare"
+    },
+    {
+      "description": "Conformal residuals are divided by a per-SKU normalising scale before pooling and offsets are multiplied back by it (D12). The scale is the mean absolute one-step naive error up to the origin with each step winsorised at 3x the median non-zero step (ml.calibration.normalising_scale), not the unwinsorised metric scale, so one wholesale-sized week cannot multiply a SKU's calibrated quantiles (D14; experiments/studies/calibration_scale).",
+      "expected": "per-level split conformal offsets in demand units",
+      "id": "calibration_normalising_scale",
+      "kind": "method",
+      "observed": "normalised conformal offsets, winsorised naive-error scale",
+      "section": "6",
+      "stage": ""
+    },
+    {
+      "description": "The Gaussian copula's lag-1 autocorrelation is the SKU's sample estimate before the origin multiplied by k / (k + 10), where k is the number of weeks with positive demand, instead of the plain sample estimate. It pulls rho towards 0 for intermittent SKUs, which narrows multi-week protection-demand distributions and lowers high-service order-up-to levels where the true rho is positive (decision replay, H1).",
+      "expected": "sample lag-1 autocorrelation (shrinkage 0)",
+      "id": "copula_autocorrelation_shrinkage",
+      "kind": "method",
+      "observed": "shrunk by k / (k + 10)",
+      "section": "7 (D7, D13)",
+      "stage": ""
+    },
+    {
+      "description": "The gate uses a studentised moving-block bootstrap (bootstrap-t, Kunsch 1989; Gotze & Kunsch 1996) instead of a percentile bootstrap of the mean: the percentile version promoted equal challengers about 10% of the time at 8-12 origins against a nominal 2.5%. Looks are numbered from 1, so look 1 is tested at alpha_1 = 0.025 and the spent alphas sum to 0.05.",
+      "expected": "percentile moving-block bootstrap",
+      "id": "gate_studentised_block_bootstrap",
+      "kind": "method",
+      "observed": "studentised moving-block bootstrap (bootstrap-t)",
+      "section": "8 (H4)",
+      "stage": ""
+    },
+    {
+      "description": "Choices (calibration variant, champion) use development rows whose target week is at or before the first confirmation origin. Development origins forecast 8 weeks ahead, so their later targets are weeks the confirmation window scores; in the pre-registered calendar the choices would otherwise see 7 of the 11 confirmation target weeks (D15).",
+      "expected": "choices on development origins",
+      "id": "selection_before_confirmation",
+      "kind": "method",
+      "observed": "choices on development origins, target weeks <= first confirmation origin",
+      "section": "3",
+      "stage": ""
+    },
+    {
+      "description": "A/A replays need two equally good arms on real losses. The second arm is LightGBM refit with seed 20261208 (constants.SEED + 1); arms are swapped per SKU at random in each replay (gate.aa_replay). The losses are the per-origin SKU SQL averaged over horizons under the selected calibration variant, on development and confirmation origins.",
+      "expected": null,
+      "id": "aa_arms_second_seed",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "8 (H4)",
+      "stage": ""
+    },
+    {
+      "description": "The first origin has no eligible residual, so fitted calibration variants have no forecast there; the origin is in the warm-up and is never scored.",
+      "expected": null,
+      "id": "calibration_first_origin",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "3",
+      "stage": ""
+    },
+    {
+      "description": "The champion is the ladder model with the lowest mean SQL on the selection window (development origins, target weeks up to the first confirmation origin) under the selected calibration variant, chosen per tenant for the decision replay and H2 (the product's behaviour, ADR-0004); H3's 'best model' is the champion pooled over tenants (D15, D17).",
+      "expected": null,
+      "id": "champion_selection_rule",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "3, 8",
+      "stage": ""
+    },
+    {
+      "description": "The replay installs each policy at the end of the first development origin with on-hand = ceil(S) from that origin's forecast, then simulates the 16 following weeks; the review at the end of week t uses the forecast made at origin t. The last week has no forecast of its own and repeats the previous level, which cannot change any outcome because its order arrives after the replay ends.",
+      "expected": null,
+      "id": "replay_timing",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "7",
+      "stage": ""
+    },
+    {
+      "description": "The tracking variant's 'bin scale' is the bin's mean absolute residual; the offset starts at the mondrian value and takes one pinball-gradient step per target week over the same window.",
+      "expected": null,
+      "id": "tracking_bin_scale",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "6",
+      "stage": ""
+    },
+    {
+      "description": "'Median unit price before the first origin' is the median line unit price over order lines in weeks up to and including the first origin week (the last week observed at origin 1).",
+      "expected": null,
+      "id": "unit_cost_window",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "2.3",
+      "stage": ""
+    },
+    {
+      "description": "The calibration variant is chosen once for all models and tenants: per model, mean |coverage - nominal| over the 80/90/95/98% intervals on the selection window (development origins, target weeks up to the first confirmation origin), averaged over the ladder models with equal weight; ties broken by the same average of SQL (PREREGISTRATION D15, D17).",
+      "expected": null,
+      "id": "variant_selection_pooling",
+      "kind": "unspecified_detail",
+      "observed": null,
+      "section": "6",
+      "stage": ""
+    },
+    {
+      "description": "Diebold-Mariano tests with the Harvey-Leybourne-Newbold correction (per horizon, on the per-origin SKU-mean SQL difference of the best model and the baseline) are reported as a supplementary analysis, separately for development and confirmation origins.",
+      "expected": null,
+      "id": "dm_hln_supplementary",
+      "kind": "analysis_addition",
+      "observed": null,
+      "section": "9",
+      "stage": ""
+    },
+    {
+      "description": "Besides the single-look A/A rate, a lineage replay applies looks k = 1, 2, ... on growing windows of origins and reports the share of replays promoted at any look (the family-wise rate the alpha spending bounds).",
+      "expected": null,
+      "id": "gate_lineage_replay",
+      "kind": "analysis_addition",
+      "observed": null,
+      "section": "8 (H4)",
+      "stage": ""
+    },
+    {
+      "description": "The offline pipeline measures the ingest-fault and weekly-cycle parts of H5. The 60-second rollback after a coverage breach is not measured anywhere: breaches are detected only inside weekly-cycle jobs, so the delay depends on the cycle schedule (PREREGISTRATION D18).",
+      "expected": null,
+      "id": "h5_rollback_out_of_scope",
+      "kind": "missing_output",
+      "observed": null,
+      "section": "8 (H5)",
+      "stage": "ops"
+    },
+    {
+      "description": "Lead times are a discretised gamma truncated to 1-6 weeks and renormalised, so the effective mean of a long-tailed profile is below its nominal mean (see the prepare summary for the effective means).",
+      "expected": null,
+      "id": "lead_time_truncation_mean",
+      "kind": "parameter_note",
+      "observed": null,
+      "section": "2.3",
+      "stage": ""
+    },
+    {
+      "description": "PREREGISTRATION D4 records num_threads = 1 for LightGBM; this run trains with more threads to fit the Kaggle session. Seed, deterministic = true and every pre-registered setting are unchanged, but LightGBM guarantees identical models only for the same thread count, so forecasts can differ from a single-thread fit at floating-point level.",
+      "expected": 1,
+      "id": "lightgbm_num_threads",
+      "kind": "parameter_note",
+      "observed": {
+        "lightgbm": 4,
+        "lightgbm_seed2": 4
+      },
+      "section": "4.1 (D4)",
+      "stage": ""
+    }
+  ],
+  "mode": "full",
+  "run_id": "full-c9dffc8",
+  "stages": {
+    "calibration": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:38:19+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            3.8,
+            4.3,
+            4.49
+          ],
+          "load_average_start": [
+            5.23,
+            4.67,
+            4.63
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 3030548480,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:37:00+00:00",
+        "status": "complete",
+        "wall_seconds": 78.778
+      }
+    ],
+    "decisions": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:39:05+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            3.32,
+            4.1,
+            4.41
+          ],
+          "load_average_start": [
+            3.7,
+            4.25,
+            4.47
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 3655467008,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:38:36+00:00",
+        "status": "complete",
+        "wall_seconds": 29.46
+      }
+    ],
+    "forecasts": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:37:00+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            5.23,
+            4.67,
+            4.63
+          ],
+          "load_average_start": [
+            3.58,
+            3.28,
+            3.66
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 1543127040,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:02:40+00:00",
+        "status": "complete",
+        "wall_seconds": 2060.77
+      }
+    ],
+    "gate": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:39:14+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            4.14,
+            4.24,
+            4.45
+          ],
+          "load_average_start": [
+            3.32,
+            4.1,
+            4.41
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 3655467008,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:39:05+00:00",
+        "status": "complete",
+        "wall_seconds": 8.99
+      }
+    ],
+    "ops": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:39:31+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            3.58,
+            4.12,
+            4.4
+          ],
+          "load_average_start": [
+            4.14,
+            4.24,
+            4.45
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 3655467008,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:39:14+00:00",
+        "status": "complete",
+        "wall_seconds": 17.089
+      }
+    ],
+    "prepare": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:01:33+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            3.73,
+            3.21,
+            3.66
+          ],
+          "load_average_start": [
+            3.73,
+            3.21,
+            3.66
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 893550592,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:01:32+00:00",
+        "status": "complete",
+        "wall_seconds": 0.963
+      }
+    ],
+    "report": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:39:32+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            3.54,
+            4.1,
+            4.4
+          ],
+          "load_average_start": [
+            3.58,
+            4.12,
+            4.4
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 3655467008,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:39:31+00:00",
+        "status": "complete",
+        "wall_seconds": 0.473
+      }
+    ],
+    "scoring": [
+      {
+        "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+        "finished_at": "2026-12-07T16:38:35+00:00",
+        "git_commit": "c9dffc8ef0128d0bdd8358337d10b691891bd826",
+        "host": {
+          "cpu_count": 10,
+          "gpus": [],
+          "kaggle": false,
+          "kaggle_kernel": null,
+          "load_average_end": [
+            3.7,
+            4.25,
+            4.47
+          ],
+          "load_average_start": [
+            3.8,
+            4.3,
+            4.49
+          ],
+          "machine": "arm64",
+          "memory_total_bytes": 17179869184,
+          "peak_rss_bytes": 3655467008,
+          "platform": "macOS-26.7.1-arm64-arm-64bit",
+          "processor": "arm"
+        },
+        "part": null,
+        "started_at": "2026-12-07T16:38:19+00:00",
+        "status": "complete",
+        "wall_seconds": 16.218
+      }
+    ]
+  }
+}

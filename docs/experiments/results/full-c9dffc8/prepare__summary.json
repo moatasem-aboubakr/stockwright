@@ -1,0 +1,130 @@
+{
+  "clean_rows": 967697,
+  "closed_weeks": [
+    "2009-12-28",
+    "2010-12-27"
+  ],
+  "expected_classes": {
+    "erratic": 836,
+    "intermittent": 173,
+    "lumpy": 1666,
+    "smooth": 100
+  },
+  "expected_filtered_skus": 2775,
+  "filter_cutoff": "2011-04-25",
+  "filtered_classes": {
+    "erratic": 821,
+    "intermittent": 162,
+    "lumpy": 1659,
+    "smooth": 97
+  },
+  "filtered_skus": 2739,
+  "input_rows": 1067371,
+  "lead_times": {
+    "T0": {
+      "cv": 0.3,
+      "effective_mean_weeks": 1.4856579405125832,
+      "nominal_mean_weeks": 1.5,
+      "pmf": [
+        0.53991,
+        0.434889,
+        0.024837,
+        0.000362,
+        2e-06,
+        0.0
+      ],
+      "profile": "domestic"
+    },
+    "T1": {
+      "cv": 0.4,
+      "effective_mean_weeks": 2.49338828056157,
+      "nominal_mean_weeks": 2.5,
+      "pmf": [
+        0.149823,
+        0.404253,
+        0.293606,
+        0.1142,
+        0.031268,
+        0.00685
+      ],
+      "profile": "mixed"
+    },
+    "T2": {
+      "cv": 0.5,
+      "effective_mean_weeks": 3.4920480495546222,
+      "nominal_mean_weeks": 4.0,
+      "pmf": [
+        0.073909,
+        0.199044,
+        0.248768,
+        0.218811,
+        0.158303,
+        0.101165
+      ],
+      "profile": "import"
+    }
+  },
+  "origins": [
+    "2011-04-25",
+    "2011-05-02",
+    "2011-05-09",
+    "2011-05-16",
+    "2011-05-23",
+    "2011-05-30",
+    "2011-06-06",
+    "2011-06-13",
+    "2011-06-20",
+    "2011-06-27",
+    "2011-07-04",
+    "2011-07-11",
+    "2011-07-18",
+    "2011-07-25",
+    "2011-08-01",
+    "2011-08-08",
+    "2011-08-15",
+    "2011-08-22",
+    "2011-08-29",
+    "2011-09-05",
+    "2011-09-12",
+    "2011-09-19",
+    "2011-09-26",
+    "2011-10-03"
+  ],
+  "panel_end": "2011-11-28",
+  "panel_rows": 419443,
+  "panel_skus": 4836,
+  "panel_start": "2009-12-07",
+  "periods": {
+    "2011-04-25": "warmup",
+    "2011-05-02": "warmup",
+    "2011-05-09": "warmup",
+    "2011-05-16": "warmup",
+    "2011-05-23": "warmup",
+    "2011-05-30": "warmup",
+    "2011-06-06": "warmup",
+    "2011-06-13": "warmup",
+    "2011-06-20": "development",
+    "2011-06-27": "development",
+    "2011-07-04": "development",
+    "2011-07-11": "development",
+    "2011-07-18": "development",
+    "2011-07-25": "development",
+    "2011-08-01": "development",
+    "2011-08-08": "development",
+    "2011-08-15": "development",
+    "2011-08-22": "development",
+    "2011-08-29": "development",
+    "2011-09-05": "development",
+    "2011-09-12": "confirmation",
+    "2011-09-19": "confirmation",
+    "2011-09-26": "confirmation",
+    "2011-10-03": "confirmation"
+  },
+  "selected_skus": 2739,
+  "skus_per_tenant": {
+    "T0": 906,
+    "T1": 929,
+    "T2": 904
+  },
+  "synthetic": false
+}

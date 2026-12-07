@@ -1,0 +1,132 @@
+{
+  "ingest_faults": {
+    "clean_upload": {
+      "quarantined_rows": 368,
+      "rejected": false,
+      "rows": 131940
+    },
+    "criterion": "100% of injected faults quarantined (every injected row) or the file rejected",
+    "faults": {
+      "duplicated_invoices": {
+        "catch_rate": 1.0,
+        "caught_trials": 20,
+        "ci95": [
+          0.8315665290169147,
+          1.0
+        ],
+        "collateral_rows": 0,
+        "files_rejected": 0,
+        "rows_caught": 3443,
+        "rows_injected": 3443,
+        "trials": 20
+      },
+      "negative_quantity_burst": {
+        "catch_rate": 1.0,
+        "caught_trials": 20,
+        "ci95": [
+          0.8315665290169147,
+          1.0
+        ],
+        "collateral_rows": 470,
+        "files_rejected": 0,
+        "rows_caught": 659700,
+        "rows_injected": 659700,
+        "trials": 20
+      },
+      "schema_drift": {
+        "catch_rate": 1.0,
+        "caught_trials": 20,
+        "ci95": [
+          0.8315665290169147,
+          1.0
+        ],
+        "collateral_rows": 0,
+        "files_rejected": 20,
+        "rows_caught": 0,
+        "rows_injected": 0,
+        "trials": 20
+      },
+      "shifted_date_column": {
+        "catch_rate": 1.0,
+        "caught_trials": 20,
+        "ci95": [
+          0.8315665290169147,
+          1.0
+        ],
+        "collateral_rows": 712,
+        "files_rejected": 0,
+        "rows_caught": 1000,
+        "rows_injected": 1000,
+        "trials": 20
+      },
+      "unit_x1000_batch": {
+        "catch_rate": 1.0,
+        "caught_trials": 20,
+        "ci95": [
+          0.8315665290169147,
+          1.0
+        ],
+        "collateral_rows": 2,
+        "files_rejected": 0,
+        "rows_caught": 1000,
+        "rows_injected": 1000,
+        "trials": 20
+      }
+    },
+    "pass": true
+  },
+  "pass_ingest": true,
+  "rollback": {
+    "reason": "not measured: a breach is detected only inside a weekly-cycle job, so its delay is set by the cycle schedule; product tests check that rollback happens, not its latency",
+    "status": "not_evaluated_here"
+  },
+  "weekly_cycle": {
+    "host": {
+      "cpu_count": 10,
+      "gpus": [],
+      "kaggle": false,
+      "kaggle_kernel": null,
+      "load_average_end": [
+        3.58,
+        4.12,
+        4.4
+      ],
+      "load_average_start": [
+        3.58,
+        4.12,
+        4.4
+      ],
+      "machine": "arm64",
+      "memory_total_bytes": 17179869184,
+      "platform": "macOS-26.7.1-arm64-arm-64bit",
+      "processor": "arm"
+    },
+    "model": "tsb",
+    "n_paths": 1000,
+    "n_skus": 929,
+    "note": "champion chronos2 needs foundation weights; timed with tsb instead",
+    "orders_proposed": 929,
+    "origin": "2011-10-03",
+    "peak_rss_bytes": 1033781248,
+    "steps": [
+      "load",
+      "fit",
+      "predict",
+      "calibrate",
+      "order_up_to",
+      "propose_orders",
+      "total"
+    ],
+    "tenant": "T1",
+    "timings_seconds": {
+      "calibrate": 0.0215,
+      "fit": 0.0059,
+      "load": 0.0517,
+      "order_up_to": 0.4869,
+      "predict": 0.6797,
+      "propose_orders": 0.0016,
+      "total": 1.2473
+    },
+    "wall_seconds_including_spawn": 2.062
+  }
+}

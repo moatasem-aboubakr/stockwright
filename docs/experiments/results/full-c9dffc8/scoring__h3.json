@@ -1,0 +1,481 @@
+{
+  "baseline": "seasonal_naive",
+  "best_model": "chronos2",
+  "confirmation": {
+    "all_models_minus_baseline": {
+      "chronos2": {
+        "ci_high": -0.5823533202575168,
+        "ci_low": -0.6650422554902353,
+        "confidence": 0.95,
+        "estimate": -0.6229915762865759,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "chronos_bolt_small": {
+        "ci_high": -0.5426312013223049,
+        "ci_low": -0.6249510834296156,
+        "confidence": 0.95,
+        "estimate": -0.5830486970330994,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "croston_sba": {
+        "ci_high": -0.16180075421664417,
+        "ci_low": -0.2616920870238699,
+        "confidence": 0.95,
+        "estimate": -0.21115806646797047,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "ets": {
+        "ci_high": -0.44929969312094614,
+        "ci_low": -0.5408902663134478,
+        "confidence": 0.95,
+        "estimate": -0.4952906751596976,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "lightgbm": {
+        "ci_high": -0.5519131208055836,
+        "ci_low": -0.6346062202634353,
+        "confidence": 0.95,
+        "estimate": -0.5928234979657069,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "moving_average": {
+        "ci_high": -0.4653936408075883,
+        "ci_low": -0.5513697840007953,
+        "confidence": 0.95,
+        "estimate": -0.5086655191973405,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "naive": {
+        "ci_high": -0.3431454887736204,
+        "ci_low": -0.44364464293450845,
+        "confidence": 0.95,
+        "estimate": -0.39370314140721674,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "tsb": {
+        "ci_high": -0.47134974439238847,
+        "ci_low": -0.5573313867359816,
+        "confidence": 0.95,
+        "estimate": -0.5139642551155712,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      }
+    },
+    "best_minus_baseline": {
+      "ci_high": -0.5823533202575168,
+      "ci_low": -0.6650422554902353,
+      "confidence": 0.95,
+      "estimate": -0.6229915762865759,
+      "excludes_zero": true,
+      "n_resamples": 10000,
+      "n_units": 2739
+    },
+    "best_minus_baseline_by_tenant": {
+      "T0": {
+        "ci_high": -0.570246097130061,
+        "ci_low": -0.7205966365298416,
+        "confidence": 0.95,
+        "estimate": -0.6430113079683742,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 906
+      },
+      "T1": {
+        "ci_high": -0.5175423206058939,
+        "ci_low": -0.6362074986549531,
+        "confidence": 0.95,
+        "estimate": -0.5755796513383142,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 929
+      },
+      "T2": {
+        "ci_high": -0.5769424073465137,
+        "ci_low": -0.7327151398584385,
+        "confidence": 0.95,
+        "estimate": -0.6516506486020912,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 904
+      }
+    },
+    "dm_hln": [
+      {
+        "h": 1,
+        "mean_diff": -0.8180751769287582,
+        "n_origins": 4,
+        "p_value": 0.0023959734151232123,
+        "statistic": -7.564188104182474,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 2,
+        "mean_diff": -0.8214264605129613,
+        "n_origins": 4,
+        "p_value": 0.003190491410234169,
+        "statistic": -6.845338948563981,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 3,
+        "n_origins": 4,
+        "status": "too_few_origins"
+      },
+      {
+        "h": 4,
+        "n_origins": 4,
+        "status": "too_few_origins"
+      },
+      {
+        "h": 5,
+        "n_origins": 4,
+        "status": "too_few_origins"
+      },
+      {
+        "h": 6,
+        "n_origins": 4,
+        "status": "too_few_origins"
+      },
+      {
+        "h": 7,
+        "n_origins": 4,
+        "status": "too_few_origins"
+      },
+      {
+        "h": 8,
+        "n_origins": 4,
+        "status": "too_few_origins"
+      }
+    ],
+    "mean_sql": {
+      "chronos2": 0.6685826058666657,
+      "chronos_bolt_small": 0.7085254851201426,
+      "croston_sba": 1.080416115685271,
+      "ets": 0.7962835069935442,
+      "lightgbm": 0.6987506841875347,
+      "moving_average": 0.7829086629559013,
+      "naive": 0.8978710407460251,
+      "seasonal_naive": 1.2915741821532412,
+      "tsb": 0.7776099270376696
+    },
+    "skill_and_win_rate": [
+      {
+        "model": "chronos2",
+        "n_skus": 2739,
+        "skill_score": 0.7663345604803548,
+        "win_rate": 0.8995983935742972
+      },
+      {
+        "model": "chronos_bolt_small",
+        "n_skus": 2739,
+        "skill_score": 0.7084821051239343,
+        "win_rate": 0.8535962029937934
+      },
+      {
+        "model": "croston_sba",
+        "n_skus": 2739,
+        "skill_score": 0.11592458100812086,
+        "win_rate": 0.664841182913472
+      },
+      {
+        "model": "ets",
+        "n_skus": 2739,
+        "skill_score": 0.5382922220799295,
+        "win_rate": 0.7973713033953997
+      },
+      {
+        "model": "lightgbm",
+        "n_skus": 2739,
+        "skill_score": 0.7928357241004875,
+        "win_rate": 0.878057685286601
+      },
+      {
+        "model": "moving_average",
+        "n_skus": 2739,
+        "skill_score": 0.6334450325125257,
+        "win_rate": 0.8258488499452354
+      },
+      {
+        "model": "naive",
+        "n_skus": 2739,
+        "skill_score": 0.5652459267176273,
+        "win_rate": 0.6893026652062797
+      },
+      {
+        "model": "tsb",
+        "n_skus": 2739,
+        "skill_score": 0.6018604359330959,
+        "win_rate": 0.8090543994158452
+      }
+    ]
+  },
+  "criterion": "confirmation: 95% bootstrap CI of mean per-SKU SQL(best) - SQL(baseline) below zero",
+  "development": {
+    "all_models_minus_baseline": {
+      "chronos2": {
+        "ci_high": -0.4897150330907242,
+        "ci_low": -0.5432613953753994,
+        "confidence": 0.95,
+        "estimate": -0.5161180968581152,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "chronos_bolt_small": {
+        "ci_high": -0.47167774888168107,
+        "ci_low": -0.5251084064861474,
+        "confidence": 0.95,
+        "estimate": -0.4981123904512415,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "croston_sba": {
+        "ci_high": -0.174144299630515,
+        "ci_low": -0.24653151023528977,
+        "confidence": 0.95,
+        "estimate": -0.21097891809594338,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "ets": {
+        "ci_high": -0.36975648015719514,
+        "ci_low": -0.42928170625852846,
+        "confidence": 0.95,
+        "estimate": -0.39911690454261234,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "lightgbm": {
+        "ci_high": -0.45737509646411545,
+        "ci_low": -0.5146517270789542,
+        "confidence": 0.95,
+        "estimate": -0.4857316427324395,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "moving_average": {
+        "ci_high": -0.3825768980200528,
+        "ci_low": -0.44244548754617585,
+        "confidence": 0.95,
+        "estimate": -0.41221624166906884,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "naive": {
+        "ci_high": -0.27393941105845343,
+        "ci_low": -0.33789544489817086,
+        "confidence": 0.95,
+        "estimate": -0.30550773255848773,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "tsb": {
+        "ci_high": -0.4264108325389753,
+        "ci_low": -0.4821500914486479,
+        "confidence": 0.95,
+        "estimate": -0.4540242644995874,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      }
+    },
+    "best_minus_baseline": {
+      "ci_high": -0.4897150330907242,
+      "ci_low": -0.5432613953753994,
+      "confidence": 0.95,
+      "estimate": -0.5161180968581152,
+      "excludes_zero": true,
+      "n_resamples": 10000,
+      "n_units": 2739
+    },
+    "best_minus_baseline_by_tenant": {
+      "T0": {
+        "ci_high": -0.48161594014981923,
+        "ci_low": -0.5725282695127344,
+        "confidence": 0.95,
+        "estimate": -0.5254162278861342,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 906
+      },
+      "T1": {
+        "ci_high": -0.4514056028026393,
+        "ci_low": -0.5363077092445911,
+        "confidence": 0.95,
+        "estimate": -0.4931444015041991,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 929
+      },
+      "T2": {
+        "ci_high": -0.48120125904721583,
+        "ci_low": -0.5817598463837167,
+        "confidence": 0.95,
+        "estimate": -0.5304084245930737,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 904
+      }
+    },
+    "dm_hln": [
+      {
+        "h": 1,
+        "mean_diff": -0.4657666486186823,
+        "n_origins": 12,
+        "p_value": 9.826673121238249e-08,
+        "statistic": -11.401121165764327,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 2,
+        "mean_diff": -0.4592231877743615,
+        "n_origins": 12,
+        "p_value": 3.385801057276341e-06,
+        "statistic": -7.9697597603207155,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 3,
+        "mean_diff": -0.497441805444026,
+        "n_origins": 12,
+        "p_value": 2.5766025212642104e-05,
+        "statistic": -6.389732280402317,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 4,
+        "mean_diff": -0.5213465905440099,
+        "n_origins": 12,
+        "p_value": 1.072753538173279e-05,
+        "statistic": -7.043176680458547,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 5,
+        "mean_diff": -0.5546990830858632,
+        "n_origins": 12,
+        "p_value": 9.071460413056494e-05,
+        "statistic": -5.517379606436464,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 6,
+        "mean_diff": -0.5575296697033013,
+        "n_origins": 12,
+        "p_value": 1.4697854561033087e-06,
+        "statistic": -8.693096598219407,
+        "status": "ok",
+        "variance_truncated": false
+      },
+      {
+        "h": 7,
+        "mean_diff": -0.5511146243286246,
+        "n_origins": 12,
+        "p_value": 0.0005575879462165297,
+        "statistic": -4.371273425870329,
+        "status": "ok",
+        "variance_truncated": true
+      },
+      {
+        "h": 8,
+        "mean_diff": -0.5218231653660516,
+        "n_origins": 12,
+        "p_value": 0.002385133968399786,
+        "statistic": -3.52335091545802,
+        "status": "ok",
+        "variance_truncated": true
+      }
+    ],
+    "mean_sql": {
+      "chronos2": 0.5115439892351662,
+      "chronos_bolt_small": 0.5295496956420394,
+      "croston_sba": 0.8166831679973384,
+      "ets": 0.6285451815506697,
+      "lightgbm": 0.5419304433608433,
+      "moving_average": 0.6154458444242122,
+      "naive": 0.7221543535347958,
+      "seasonal_naive": 1.027662086093285,
+      "tsb": 0.5736378215936947
+    },
+    "skill_and_win_rate": [
+      {
+        "model": "chronos2",
+        "n_skus": 2739,
+        "skill_score": 0.748652458016402,
+        "win_rate": 0.9306316173786053
+      },
+      {
+        "model": "chronos_bolt_small",
+        "n_skus": 2739,
+        "skill_score": 0.6913800618387944,
+        "win_rate": 0.8970427163198248
+      },
+      {
+        "model": "croston_sba",
+        "n_skus": 2739,
+        "skill_score": 0.24197741556908503,
+        "win_rate": 0.7400511135450895
+      },
+      {
+        "model": "ets",
+        "n_skus": 2739,
+        "skill_score": 0.5710811450794588,
+        "win_rate": 0.8013873676524279
+      },
+      {
+        "model": "lightgbm",
+        "n_skus": 2739,
+        "skill_score": 0.7020835766612382,
+        "win_rate": 0.8824388462942679
+      },
+      {
+        "model": "moving_average",
+        "n_skus": 2739,
+        "skill_score": 0.6431873500138652,
+        "win_rate": 0.8112449799196787
+      },
+      {
+        "model": "naive",
+        "n_skus": 2739,
+        "skill_score": 0.5792536135824982,
+        "win_rate": 0.6809054399415845
+      },
+      {
+        "model": "tsb",
+        "n_skus": 2739,
+        "skill_score": 0.6347367073863567,
+        "win_rate": 0.8305951077035414
+      }
+    ]
+  },
+  "pass": true,
+  "variant": "global"
+}

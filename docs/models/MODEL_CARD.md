@@ -5,11 +5,11 @@ family chosen from a fixed ladder on that tenant's own history, wrapped in a con
 turned into replenishment proposals by a decision layer. This card describes that system, how it is evaluated,
 what is known about its performance, and how it is monitored and rolled back.
 
-> **Results status: PENDING.** The pre-registered offline experiments on UCI Online Retail II have not been run
-> yet (they run as Kaggle kernels; see [RUNNING.md](../experiments/RUNNING.md)). This card therefore reports no
-> accuracy, calibration, decision or gate figures. Numbers from local smoke runs test the plumbing on synthetic
-> or tiny data and are **not** results. When the full run exists, its curated report is published under
-> `docs/experiments/results/<run_id>/` and this card will point to it.
+> **Results:** the pre-registered experiment ran in full on 2026-12-07 (run `full-c9dffc8`, every stage at commit
+> `c9dffc8` with a clean tree, 2,739 SKUs, 24 origins, 10 models). Its curated report, manifest and figures are
+> in [docs/experiments/results/full-c9dffc8](../experiments/results/full-c9dffc8/README.md) and summarised under
+> [Results](#results). Forecast accuracy met its target; calibration of the 80 % interval, the stock replay
+> against the N-weeks rule and the promotion gate's false-promotion rate did not.
 
 ## Model details
 
@@ -63,7 +63,8 @@ Two protocols use the same library code:
    injected ingest faults. Hypotheses H1–H5 are stated in advance and reported whatever the outcome. Deviations
    from the frozen text are listed in its
    [Deviations](../experiments/PREREGISTRATION.md#deviations) section.
-   **Results: PENDING** (see the box above).
+   **Results:** [below](#results) and in the
+   [published report](../experiments/results/full-c9dffc8/README.md).
 2. **In-app backtest per tenant** ([ARCHITECTURE §5.2](../architecture/ARCHITECTURE.md#52-product-rules-backtest-promotion-monitoring)):
    warm-up, selection and held-out evaluation windows of weekly origins; the family is chosen on the selection
    window, and every reported figure and the gate's evidence come from the evaluation window only. Intervals are
@@ -72,6 +73,35 @@ Two protocols use the same library code:
    horizon rows would be several times too narrow. Pooled coverage can hide per-SKU miscalibration, so the
    per-class breakdown is reported next to it. Money and lead-time figures the merchant did not supply are
    simulated and labelled as such.
+
+## Results
+
+Confirmation origins (the last four, touched once after every choice was fixed); 2,739 SKUs in three synthetic
+tenants; calibration variant `global` (chosen on the selection window); intervals are 95 % bootstraps over SKUs.
+Every figure is from the published run.
+
+| Hypothesis (PREREGISTRATION §8) | Outcome | Evidence |
+|---|---|---|
+| H3: the best model beats seasonal naive on SQL | **met** | Chronos-2: mean per-SKU SQL difference −0.623 [−0.665, −0.582]; fev skill score 0.766 (1 − geometric mean of per-SKU SQL ratios); lower error on 90.0 % of SKUs. LightGBM: −0.593 [−0.635, −0.552], skill 0.793. Chronos-2 and LightGBM do not differ (Wilcoxon-Holm p = 0.246) |
+| H2: the champion's 80 % and 95 % intervals cover within ±3 pp | **not met** | 80 %: 0.874 [0.867, 0.880] (over-covers by 7.4 pp); 95 %: 0.969 [0.965, 0.972] (within) |
+| H1: at the N = 4 rule's average stock, the calibrated policy fills more demand | **not met** | fill-rate difference, per tenant: −0.008 [−0.019, 0.004], +0.016 [−0.003, 0.038], +0.012 [−0.008, 0.032] |
+| H4: the gate promotes an equal challenger at most 5 % of the time | **not met** | A/A promotions at look 1: 25/500, 72/500, 37/500 per tenant and 75/500 pooled (15.0 %); across a lineage of looks 0.2 % to 1.0 %; power 82 % to 100 % at a 5 % improvement |
+| H5: injected ingest faults are caught | **met** (ingest part) | 100 % of 100 fault trials across five fault types; rollback latency not measured (D18) |
+
+What the results mean for the product:
+
+- **Forecasts are strong.** Against seasonal naive, Chronos-2 and LightGBM have fev skill scores of 0.77 and
+  0.79, and their mean SQL is 48 % and 46 % lower (0.669 and 0.699 against 1.292). LightGBM, which the in-app
+  ladder runs, is statistically tied with Chronos-2 here.
+- **Intervals are conservative at 80 %.** The pooled `global` calibration follows LightGBM's own wide 80 %
+  intervals (0.883 uncalibrated). Over-coverage means more stock than the target needs, not stockouts.
+- **The stock replay finds no clear gain over a 4-week rule at the same stock.** The policy is not worse, but on
+  this data the product's "proof before purchase" would honestly tell a merchant that the difference cannot be
+  told apart from zero, as the demo tenant's report does.
+- **The gate is oversized at a single look.** A/A replays swap arms per SKU, and persistent per-SKU differences
+  between two LightGBM seeds plus autocorrelation beyond the block length inflate the rate. Promotions also need
+  an admin's approval, but the gate's size must be fixed (larger blocks or a SKU-clustered bootstrap) before its
+  p-values can be read at face value (README, Limitations).
 
 ## Calibration
 
@@ -123,8 +153,9 @@ is not corrected; on real data it is measured by the decision replay, not assume
 
 ## Limitations
 
-- **Results are pending.** Until the pre-registered run is published, nothing here claims that calibrated
-  forecasts beat the N-weeks rule or that coverage holds on real data.
+- **Mixed offline results.** On the one public dataset, accuracy met its target but the policy did not beat the
+  N-weeks rule at matched stock, the 80 % intervals over-cover, and the gate's single-look false-promotion rate
+  is above its target ([Results](#results)).
 - **Sales, not demand.** Training data are sales; stockouts in the history make demand look lower than it was
   (censoring), which biases forecasts and order-up-to levels downwards.
 - **One source dataset.** Offline evidence comes from a single UK online giftware retailer, 2009–2011, with

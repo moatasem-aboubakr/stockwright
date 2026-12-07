@@ -1,0 +1,42 @@
+{
+  "criterion": "mean |coverage - nominal| over 80/90/95/98% intervals, development origins with target weeks up to the first confirmation origin; ties: SQL",
+  "ladder_models_scored": [
+    "chronos2",
+    "chronos_bolt_small",
+    "croston_sba",
+    "ets",
+    "lightgbm",
+    "moving_average",
+    "naive",
+    "seasonal_naive",
+    "tsb"
+  ],
+  "scores": [
+    {
+      "coverage_error": 0.011123328727864519,
+      "n_models": 9,
+      "sql": 0.5819231654932466,
+      "variant": "global"
+    },
+    {
+      "coverage_error": 0.01162934566549025,
+      "n_models": 9,
+      "sql": 0.5769306293131553,
+      "variant": "mondrian"
+    },
+    {
+      "coverage_error": 0.013618138626997588,
+      "n_models": 9,
+      "sql": 0.5770805759058084,
+      "variant": "tracking"
+    },
+    {
+      "coverage_error": 0.48364065292662034,
+      "n_models": 9,
+      "sql": 0.6870187270411393,
+      "variant": "none"
+    }
+  ],
+  "selected_variant": "global",
+  "selection_cutoff": "2011-09-12"
+}

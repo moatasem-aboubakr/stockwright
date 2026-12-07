@@ -1,0 +1,59 @@
+{
+  "cover_weeks": 4.0,
+  "criterion": "per tenant: fill rate of the calibrated policy at the N=4 rule's average inventory minus the rule's fill rate, 95% percentile bootstrap CI over SKUs above zero",
+  "pass": false,
+  "replay_weeks": [
+    "2011-06-27",
+    "2011-07-04",
+    "2011-07-11",
+    "2011-07-18",
+    "2011-07-25",
+    "2011-08-01",
+    "2011-08-08",
+    "2011-08-15",
+    "2011-08-22",
+    "2011-08-29",
+    "2011-09-05",
+    "2011-09-12",
+    "2011-09-19",
+    "2011-09-26",
+    "2011-10-03",
+    "2011-10-10"
+  ],
+  "tenants": {
+    "T0": {
+      "champion": "lightgbm",
+      "ci_high": 0.003997469830672212,
+      "ci_low": -0.01930786202176155,
+      "difference": -0.007894635970910668,
+      "evaluable": true,
+      "extrapolated_skus": 0,
+      "n_skus": 906,
+      "pass": false,
+      "profile": "domestic"
+    },
+    "T1": {
+      "champion": "chronos2",
+      "ci_high": 0.03806952322711715,
+      "ci_low": -0.002628869580974063,
+      "difference": 0.01630056119145329,
+      "evaluable": true,
+      "extrapolated_skus": 0,
+      "n_skus": 929,
+      "pass": false,
+      "profile": "mixed"
+    },
+    "T2": {
+      "champion": "lightgbm",
+      "ci_high": 0.03240769287405215,
+      "ci_low": -0.007965087250282166,
+      "difference": 0.01189492212443577,
+      "evaluable": true,
+      "extrapolated_skus": 0,
+      "n_skus": 904,
+      "pass": false,
+      "profile": "import"
+    }
+  },
+  "variant": "global"
+}

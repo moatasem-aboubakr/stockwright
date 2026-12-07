@@ -1,0 +1,114 @@
+{
+  "champion": {
+    "80": {
+      "by_tenant": {
+        "T0": {
+          "ci_high": 0.9035251103752759,
+          "ci_low": 0.8822778697571744,
+          "confidence": 0.95,
+          "estimate": 0.8929359823399559,
+          "excludes_zero": true,
+          "n_resamples": 10000,
+          "n_units": 906
+        },
+        "T1": {
+          "ci_high": 0.8594935750807319,
+          "ci_low": 0.8362150161463939,
+          "confidence": 0.95,
+          "estimate": 0.8480557050592035,
+          "excludes_zero": true,
+          "n_resamples": 10000,
+          "n_units": 929
+        },
+        "T2": {
+          "ci_high": 0.8907987071349558,
+          "ci_low": 0.8693998893805309,
+          "confidence": 0.95,
+          "estimate": 0.8803926991150443,
+          "excludes_zero": true,
+          "n_resamples": 10000,
+          "n_units": 904
+        }
+      },
+      "coverage": {
+        "ci_high": 0.8799405006389194,
+        "ci_low": 0.8670819642205184,
+        "confidence": 0.95,
+        "estimate": 0.8735738408178167,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "nominal": 0.8,
+      "pass": false
+    },
+    "95": {
+      "by_tenant": {
+        "T0": {
+          "ci_high": 0.9737168874172185,
+          "ci_low": 0.9617825607064018,
+          "confidence": 0.95,
+          "estimate": 0.9679566777041942,
+          "excludes_zero": true,
+          "n_resamples": 10000,
+          "n_units": 906
+        },
+        "T1": {
+          "ci_high": 0.9726520452099031,
+          "ci_low": 0.9630314854682455,
+          "confidence": 0.95,
+          "estimate": 0.9679426803013994,
+          "excludes_zero": true,
+          "n_resamples": 10000,
+          "n_units": 929
+        },
+        "T2": {
+          "ci_high": 0.9747995022123894,
+          "ci_low": 0.9643597898230089,
+          "confidence": 0.95,
+          "estimate": 0.9697524889380531,
+          "excludes_zero": true,
+          "n_resamples": 10000,
+          "n_units": 904
+        }
+      },
+      "coverage": {
+        "ci_high": 0.9716023183643665,
+        "ci_low": 0.965395673603505,
+        "confidence": 0.95,
+        "estimate": 0.9685446330777656,
+        "excludes_zero": true,
+        "n_resamples": 10000,
+        "n_units": 2739
+      },
+      "nominal": 0.95,
+      "pass": true
+    }
+  },
+  "criterion": "confirmation coverage of the champion's 80% and 95% intervals within +-3 pp of nominal",
+  "pass": false,
+  "tolerance_pp": 3.0,
+  "uncalibrated": {
+    "chronos2": {
+      "80": {
+        "coverage": 0.8054376597298284,
+        "miss_pp": 0.5437659729828348
+      },
+      "95": {
+        "coverage": 0.9685560423512231,
+        "miss_pp": 1.85560423512231
+      }
+    },
+    "lightgbm": {
+      "80": {
+        "coverage": 0.8827925337714494,
+        "miss_pp": 8.279253377144935
+      },
+      "95": {
+        "coverage": 0.9667533771449434,
+        "miss_pp": 1.6753377144943404
+      }
+    }
+  },
+  "variant": "global"
+}

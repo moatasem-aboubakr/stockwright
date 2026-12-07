@@ -1,0 +1,20 @@
+{
+  "config_hash": "14e04fd06d7854f16ea8f0e854963d94f72002f2022fbadff7e8489ec4370e13",
+  "files": {
+    "README.md": "b576dfb8c569437ac825d8236f140806c59a494a29e51f8ffb9a64c07a00a6c1",
+    "calibration__selection.json": "b8e01e52d9f3c6f6a6440ce046ab70226854cd39428b7cd89f15fe9af3e943f0",
+    "decisions__h1.json": "f9e3553e356434f0889ee09eeac70f18673202dbc4baa925e556629d3fb85f4b",
+    "figures/coverage.png": "000f79c8753a880abdf44ebdc6a680851858dcb7be4fdc7eea992ca946734529",
+    "figures/frontiers.png": "ec9736d799fd6c8f580e83b754949db227a986c1df3ec8eab2c0d113497f0dd4",
+    "figures/pit.png": "580b46b99df2aac3587c2920669c1076759febcc8c0deb807ec65e2ecb1b7ed3",
+    "gate__h4.json": "087300f855be05db610ca73b8a388fe406fcb842952783031930ec88db46302a",
+    "manifest.json": "20879af0a89bf39869bb937567c736e6abe996774285db8b5d6a6e1affc5a372",
+    "ops__h5.json": "caecc447ce7846c3b15bf26df6d7bd857a939f791a2142dde4f7ea0dbb5764bc",
+    "prepare__cleaning_report.json": "3d50adbae031a5032bc4940aff6609dd6872d6295464a0316f8aef10f4ccac2f",
+    "prepare__summary.json": "3dd0c5bf3eb8d05ec180a779891100bde709d404d085070079af6e0bdebf598a",
+    "scoring__champions.json": "b99f8bf4222473f1d07c8956f39259c185492d92912be9a8a867f806c9bc061e",
+    "scoring__h2.json": "9ae26149f07c82518e076287c72d82c67d6677b4cac602efb3d29c3b69c00972",
+    "scoring__h3.json": "bfd775f4a3cad5bd583ff09e49f1b4618cde4312d73b46d55efb097923a578e1"
+  },
+  "run_id": "full-c9dffc8"
+}

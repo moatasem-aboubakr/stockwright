@@ -133,6 +133,23 @@ interval coverage, Winkler scores and PIT histograms. Paired comparisons use SKU
 Diebold-Mariano-HLN tests. Model and data documentation: [MODEL_CARD](docs/models/MODEL_CARD.md),
 [DATA_CARD](docs/data/DATA_CARD.md).
 
+**Results of the full pre-registered run** (2026-12-07, run `full-c9dffc8`, all stages at one clean commit;
+[published report](docs/experiments/results/full-c9dffc8/README.md)). Confirmation origins, 2,739 SKUs, 95 %
+bootstrap intervals over SKUs:
+
+| Hypothesis | Outcome |
+|---|---|
+| H3: best model beats seasonal naive | **Met.** Chronos-2's per-SKU SQL is 0.623 lower [0.582, 0.665], fev skill score 0.77, better on 90 % of SKUs; LightGBM is statistically tied with it |
+| H2: champion intervals within ±3 pp | **Not met.** 95 % intervals cover 96.9 %; 80 % intervals over-cover at 87.4 % |
+| H1: more demand filled than the 4-week rule at the same stock | **Not met.** Per tenant −0.8, +1.6 and +1.2 points; every interval includes zero |
+| H4: gate promotes an equal challenger ≤ 5 % of the time | **Not met.** 5 % to 14 % per tenant at a single look (0.2 % to 1 % across a lineage of looks) |
+| H5: injected ingest faults caught | **Met.** 100 of 100 trials |
+
+The forecasts are strong; turning them into better orders than a 4-week rule at the same stock is not shown on
+this dataset, and the promotion gate needs re-calibrating. Each outcome is reported as pre-registered.
+
+Why this project was chosen over ten others: [PROJECT_SELECTION](docs/research/PROJECT_SELECTION.md).
+
 ## Engineering
 
 | | |
@@ -211,6 +228,10 @@ docs/                   Product, architecture, ADRs, experiments, models, data, 
 
 ## Limitations and roadmap
 
+- **The promotion gate is oversized at a single look** on real losses (H4): fix its size with larger blocks or a
+  SKU-clustered bootstrap before reading its p-values at face value. Promotions also need an admin's approval.
+- **No demonstrated gain over the shop's rule at matched stock** on the public dataset (H1); the in-app replay
+  re-measures this for each tenant before any model drives orders.
 - **Order proposals are computed inside the request** (rate-limited per organisation). Catalogues near the plan
   limits need proposal creation moved into a job (ISSUES SEC-08).
 - **Calibration is marginal over bins, not per SKU**, and on synthetic lumpy panels the order-up-to level comes

@@ -1,0 +1,43 @@
+{
+  "closed_weeks": [
+    "2009-12-28",
+    "2010-12-27"
+  ],
+  "input_rows": 1067371,
+  "large_order_lines": 12029,
+  "matched_cancellations": 4419,
+  "output_rows": 967697,
+  "panel_end": "2011-11-28",
+  "panel_start": "2009-12-07",
+  "rows": [
+    {
+      "removed": 6,
+      "rule": "1_letter_invoice_not_cancellation"
+    },
+    {
+      "removed": 6087,
+      "rule": "2_non_product_stock_code"
+    },
+    {
+      "removed": 34222,
+      "rule": "3_exact_duplicate"
+    },
+    {
+      "removed": 4419,
+      "rule": "4a_sale_removed_by_cancellation"
+    },
+    {
+      "removed": 17914,
+      "rule": "4b_cancellation_line"
+    },
+    {
+      "removed": 5927,
+      "rule": "5_non_positive_quantity_or_price"
+    },
+    {
+      "removed": 31099,
+      "rule": "7_partial_edge_week"
+    }
+  ],
+  "unmatched_cancellations": 13495
+}
