@@ -51,7 +51,9 @@ coverage drifts.
    shows quantity, order-up-to level, expected fill rate and expected cost.
 5. **Approve and export.** An analyst proposes and an admin approves. The PO CSV export is audit-logged.
 6. **Operate.** Each week new actuals arrive and the cycle runs: score last week's forecasts, update coverage
-   monitoring, score the shadow challenger, run the promotion gate, roll back on a breach, and forecast again.
+   monitoring, roll the champion back to the previous one on a breach, forecast again and draft an order
+   proposal. The cycle never promotes: promotion is a separate admin action that runs the statistical gate.
+   Scoring a shadow challenger in the cycle is planned.
 
 ## Functional requirements
 
@@ -63,7 +65,7 @@ coverage drifts.
 | FR-4 | CSV ingest of order lines, products and inventory snapshots through data contracts, with a quarantine report and idempotent re-upload |
 | FR-5 | Catalogue with demand class, history and data-quality flags per SKU |
 | FR-6 | Backtest over the model ladder (baselines, intermittent-demand methods, ETS, LightGBM quantile, optional foundation model) with conformal calibration and a decision replay against the merchant's rule |
-| FR-7 | Model registry with candidate/shadow/champion/archived stages, a statistical promotion gate requiring admin approval, manual and automatic rollback |
+| FR-7 | Model registry with candidate/champion/archived/rejected stages (a `shadow` stage is reserved in the schema but nothing assigns it yet; shadow scoring is planned), a statistical promotion gate requiring admin approval, manual and automatic rollback |
 | FR-8 | Forecast runs with calibrated quantiles per SKU and horizon; SKU drill-down |
 | FR-9 | Order proposals with (R,S) policy, MOQ and case-pack rounding, budget cap, approve/reject, formula-safe CSV export |
 | FR-10 | Weekly cycle: scoring, rolling 80 %/95 % coverage monitoring, breach-triggered rollback |

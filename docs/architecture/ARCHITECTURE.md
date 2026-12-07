@@ -165,17 +165,20 @@ Calibrated frames carry an extra `variant` column.
     `non_positive_price`, `non_product_code`, `duplicate_line`, `future_date`, `quantity_outlier` (warning only,
     row kept and flagged), `cancellation` (handled, not an error), `unit_scale_jump`, `date_shift_suspected`.
     Each quarantined row gets one reason, the first check it fails, in this order: `missing_value`, `bad_date`,
-    `bad_number` (including zero quantity), `non_positive_price`, `non_product_code`, `future_date`,
-    `cancellation`, `duplicate_line` (within the file or an order id already ingested), `date_shift_suspected`,
-    `unit_scale_jump`.
+    `bad_number` (including zero quantity and a quantity or price above 10^9 in absolute value),
+    `non_positive_price`, `non_product_code`, `future_date`, `cancellation`, `duplicate_line` (within the file or
+    an order id already ingested), `date_shift_suspected`, `unit_scale_jump`.
   - Cancellations: negative-quantity rows are quarantined as `cancellation`; a sale in the same file matched to a
     distinct, newly seen cancellation line (rule 4 matching) is quarantined as `cancellation` too. A cancellation
     row that duplicates an earlier row or whose order id is already known removes no sale. If at least 20 % of
     rows (and at least 10) are negative, the file gets the `negative_quantity_burst` warning and no sale is
     removed.
-  - `validate_products(df_raw, *, limits, non_product_codes)`: template `sku[, description, unit_cost,
-    unit_price, moq, case_pack, lead_time_mean_weeks, lead_time_cv]`; `active` is not uploaded (managed through
-    `PATCH /products`). `validate_inventory(df_raw, *, limits, as_of, thresholds)`: template `sku, as_of,
+  - `validate_products(df_raw, *, limits, non_product_codes, stored_prices)`: template `sku[, description,
+    unit_cost, unit_price, moq, case_pack, lead_time_mean_weeks, lead_time_cv]`; `active` is not uploaded
+    (managed through `PATCH /products`). A row whose unit price is below its unit cost is quarantined as
+    `bad_number`; a blank cell keeps the stored value, so the ingest passes the stored cost and price of the
+    file's SKUs (`stored_prices`) and the rule is checked on the merged pair. `PATCH /products` applies the same
+    rule (`price_below_cost`) only when the request sets a cost or a price. `validate_inventory(df_raw, *, limits, as_of, thresholds)`: template `sku, as_of,
     on_hand[, on_order]` (`as_of` normalised to midnight, blank `on_order` means 0; a negative `on_hand` or
     `on_order` is quarantined as `bad_number`, although the table column allows negative stock, see §4.2).
 - `weekly.py`: `to_weekly(lines, *, panel_end: Timestamp | None = None, closures: Collection[Timestamp] = ()) ->
@@ -238,16 +241,23 @@ lightgbm and torch are imported on first use.
 ```python
 class Calibrator:
     def __init__(self, variant: Literal["none","global","mondrian","tracking"] = "mondrian",
-                 levels=LEVELS, min_bin_size: int = 50, tracking_step: float = 0.05): ...
+                 levels=LEVELS, min_bin_size: int = 50, tracking_step: float = 0.05,
+                 normalise: bool = True): ...
     def fit(self, scored: Scored) -> Self                    # residuals from past origins only
-    def apply(self, forecast: Forecast, classes: Mapping[str, str]) -> Forecast
+    def apply(self, forecast: Forecast, classes: Mapping[str, str],
+              scales: Mapping[str, float] | None = None) -> Forecast
     def offsets_for(self, cls: str | None, h: int) -> BinOffsets
     def to_dict(self) -> dict; @classmethod from_dict(d) -> Calibrator   # carries a format version
 ```
 
-Per level τ and bin b, the offset `c_{τ,b}` is the finite-sample conformal quantile of `y − q̂_τ` (rank
-`ceil((n+1)τ)` for τ ≥ 0.5, `floor((n+1)τ)` for τ < 0.5, computed with a 1e-9 tolerance, clamped to [1, n]); the
-calibrated quantile is `max(0, q̂_τ + c_{τ,b})`, followed by sorting across levels. `mondrian` bins are
+Per level τ and bin b, the offset `c_{τ,b}` is the finite-sample conformal quantile of the normalised residual
+`(y − q̂_τ) / s` (rank `ceil((n+1)τ)` for τ ≥ 0.5, `floor((n+1)τ)` for τ < 0.5, computed with a 1e-9 tolerance,
+clamped to [1, n]); the calibrated quantile is `max(0, q̂_τ + c_{τ,b} · s)`, followed by sorting across levels.
+`s` is the SKU's scale at the origin (`metric_scale`, the mean absolute one-step naive error; the `scale`
+column when fitting, the `scales` mapping when applying); a missing or zero scale counts as 1. Normalising keeps
+a bin that pools SKUs of very different volume from giving a slow seller the residual spread of a fast one
+(which made orders for low-volume lumpy SKUs many times too large). Calibrators stored in format 1 hold offsets
+in demand units and are still applied that way (`normalise=False`); new ones are written in format 2. `mondrian` bins are
 class × horizon; a bin with fewer than `min_bin_size` residuals falls back to the horizon-only bin, then to the
 global bin, which is used whatever its size. `tracking` starts from the `mondrian` offsets of the same window
 and takes one step per target week in time order, `c ← c + η(τ − mean 1{r ≤ c})`, with
@@ -389,7 +399,7 @@ another tenant's parent.
 |---|---|
 | `uploads` | `kind` (`orders` \| `products` \| `inventory`), `filename`, `sha256` (hex), `size_bytes`, `rows_total`, `rows_accepted`, `rows_quarantined`, `status` (`pending` \| `processing` \| `accepted` \| `rejected`), `report jsonb`, `created_by`, `created_at`, `updated_at`; unique (`org_id`, `sha256`, `kind`) → re-upload is idempotent (re-sent bytes of a `rejected` upload are re-ingested under the same id); unique (`org_id`, `id`) |
 | `quarantine_rows` | (`org_id`, `upload_id`) → `uploads` cascade, `row_number ≥ 1`, `reason_code` (ReasonCode enum), `raw jsonb` (capped at 1,000 rows per upload by the ingest service) |
-| `order_lines` | (`org_id`, `upload_id`) → `uploads` cascade, `order_id`, `sku`, `ordered_at`, `quantity`, `unit_price > 0`, `customer_ref` (hashed); index (`org_id`, `sku`, `ordered_at`) |
+| `order_lines` | (`org_id`, `upload_id`) → `uploads` cascade, `order_id`, `sku`, `ordered_at`, `0 < quantity ≤ 10^9`, `0 < unit_price ≤ 10^9` (migration `0004_order_line_bounds`), `customer_ref` (hashed); index (`org_id`, `sku`, `ordered_at`) |
 | `products` | PK (`org_id`, `sku`), `description`, `unit_cost`, `unit_price`, `moq ≥ 1` (default 1), `case_pack ≥ 1` (default 1), `lead_time_mean_weeks`, `lead_time_cv`, `active` (default true), `updated_at` |
 | `demand_weekly` | PK (`org_id`, `sku`, `week`), `quantity ≥ 0`, `mean_price`, `closed` — `week` is a Monday; rebuilt from `order_lines` |
 | `inventory_snapshots` | PK (`org_id`, `sku`, `as_of`), `on_hand` (the column allows negative values for recorded back-orders; the stage-1 upload contract `validate_inventory` quarantines them), `on_order ≥ 0` |
@@ -451,8 +461,8 @@ source of the web client's types.
 | Area | Endpoints |
 |---|---|
 | Health | `GET /healthz` (process up), `GET /readyz` (DB reachable and migrations at `MIGRATION_HEAD`; 503 `database_unavailable` or `migrations_pending`), `GET /metrics` (Prometheus; requires `Authorization: Bearer <STOCKWRIGHT_METRICS_TOKEN>`; 404 when no token is configured or the token is wrong) |
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/login/mfa`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/verify-email`, `POST /auth/verify-email/resend`, `POST /auth/password/forgot`, `POST /auth/password/reset`, `POST /auth/password/change`, `GET /auth/sessions`, `DELETE /auth/sessions/{id}`, `POST /auth/mfa/setup`, `POST /auth/mfa/enable`, `POST /auth/mfa/disable` (`{password, code? \| recovery_code?}`), `POST /auth/mfa/recovery-codes`, `DELETE /auth/account` (`{password, code?, recovery_code?}`) |
-| Orgs | `GET /orgs`, `POST /orgs`, `GET /orgs/{org_id}`, `PATCH /orgs/{org_id}`, `DELETE /orgs/{org_id}` (`{confirm_slug}`; 202 with the `delete_org` job), `GET /orgs/{org_id}/members`, `PATCH /orgs/{org_id}/members/{user_id}`, `DELETE /orgs/{org_id}/members/{user_id}`, `POST /orgs/{org_id}/invitations`, `GET /orgs/{org_id}/invitations`, `DELETE /orgs/{org_id}/invitations/{id}`, `POST /invitations/accept`, `GET /orgs/{org_id}/audit`, `POST /orgs/{org_id}/export` (job), `GET /orgs/{org_id}/exports/{job_id}` (ZIP; 410 `export_expired` once retention deleted it) |
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/login/mfa`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/verify-email`, `POST /auth/verify-email/resend`, `POST /auth/password/forgot`, `POST /auth/password/reset`, `POST /auth/password/change`, `GET /auth/sessions`, `DELETE /auth/sessions/{id}`, `POST /auth/mfa/setup`, `POST /auth/mfa/enable` (`{password, code}`), `POST /auth/mfa/disable` (`{password, code? \| recovery_code?}`), `POST /auth/mfa/recovery-codes`, `DELETE /auth/account` (`{password, code?, recovery_code?}`) |
+| Orgs | `GET /orgs`, `POST /orgs`, `GET /orgs/{org_id}`, `PATCH /orgs/{org_id}`, `DELETE /orgs/{org_id}` (`{confirm_slug, password, code?|recovery_code?}`; 202 with the `delete_org` job), `GET /orgs/{org_id}/members`, `PATCH /orgs/{org_id}/members/{user_id}`, `DELETE /orgs/{org_id}/members/{user_id}`, `POST /orgs/{org_id}/invitations`, `GET /orgs/{org_id}/invitations`, `DELETE /orgs/{org_id}/invitations/{id}`, `POST /invitations/accept`, `GET /orgs/{org_id}/audit`, `POST /orgs/{org_id}/export` (job), `GET /orgs/{org_id}/exports/{job_id}` (ZIP; 410 `export_expired` once retention deleted it) |
 | API keys | `GET/POST /orgs/{org_id}/api-keys`, `DELETE /orgs/{org_id}/api-keys/{id}` |
 | Billing | `GET /orgs/{org_id}/billing` (plan, entitlements, usage), `POST /orgs/{org_id}/billing/checkout` (409 `subscription_exists` while the org has a provider subscription that is not canceled; plan changes for a live subscription go through the portal), `POST /orgs/{org_id}/billing/portal`, `POST /billing/webhook` (Stripe signature, no session) |
 | Jobs | `GET /orgs/{org_id}/jobs/{id}` (viewer, or an API key with the `read` scope) |
@@ -482,10 +492,10 @@ List endpoints take `offset` and `limit` (1–200) and return `{items, total, of
 | `GET /gate-decisions` | viewer | `read` | recorded gate decisions |
 | `POST /forecasts` | analyst | — | 202 with the `forecast` job (champion; 409 `no_champion` / `no_demand`) |
 | `GET /forecasts/latest`, `GET /forecasts/{run_id}/skus/{sku}` | viewer | `read` | latest run summary; one SKU's fan chart |
-| `POST /order-proposals` | analyst | — | optional `{forecast_run_id}` (default: latest run); computed in the request; 201 with the draft |
+| `POST /order-proposals` | analyst | — | optional `{forecast_run_id}` (default: latest run); computed in the request; 201 with the draft; 409 `stale_forecast` if the run's model has since been rolled back (`rejected`) |
 | `GET /order-proposals`, `GET /order-proposals/{id}` | viewer | `read` | proposals; one proposal with its lines |
-| `POST /order-proposals/{id}/approve`, `…/reject` | admin | — | draft only (409 `proposal_not_draft`); not by the creator while another owner or admin exists (403 `self_approval_forbidden`) |
-| `GET /order-proposals/{id}/export.csv` | viewer | `read` | approved proposals only (409 `proposal_not_approved`); formula-safe CSV; audit-logged; does not change the proposal's status |
+| `POST /order-proposals/{id}/approve`, `…/reject` | admin | — | draft only (409 `proposal_not_draft`); approval refused with 409 `stale_forecast` once the forecast's model has been rolled back (rejecting stays possible); not by the creator while another owner or admin exists (403 `self_approval_forbidden`) |
+| `GET /order-proposals/{id}/export.csv` | viewer | `read` | approved proposals only (409 `proposal_not_approved`); formula-safe CSV; a `cost_source` column, with `unit_cost` and `line_cost` left blank where the cost was simulated; audit-logged; does not change the proposal's status |
 | `GET /monitoring` | viewer | `read` | coverage and loss series per model version (`model_version_id` filter), breach check, sanitised model events |
 | `POST /cycles` | analyst | — | 202 with the `weekly_cycle` job (an already queued or running cycle is returned instead) |
 
@@ -502,7 +512,7 @@ bytes is `bad_encoding`; the ingest report can also reject a file before parsing
 `header_too_long`) and invalid
 requests (`unknown_family`, `invalid_fields`, `invalid_sort`, `no_changes`, `price_below_cost`); 409 for state
 conflicts (`backtest_in_progress`, `backtest_not_ready`, `insufficient_history`, `artifact_corrupt`,
-`no_champion`, `no_demand`, `no_forecast`, `no_evidence`, `stale_evidence`, `gate_already_decided`,
+`no_champion`, `no_demand`, `no_forecast`, `stale_forecast`, `no_evidence`, `stale_evidence`, `gate_already_decided`,
 `invalid_stage`, `not_champion`, `no_previous_champion`, `proposal_not_draft`, `proposal_not_approved`); 403
 `self_approval_forbidden`; 404 `<thing>_not_found`.
 
@@ -607,6 +617,7 @@ hold a transaction open across long computation.
 | `send_email` | no | 60 s | 5 | account e-mails, invitations, rollback notices (`services/notifications.py`, `services/cycles.py`) | `worker.handlers` |
 | `export_org` | no | 30 min | 3 | `POST /orgs/{org_id}/export` | `worker.handlers` |
 | `delete_org` | no | 30 min | 5 | `DELETE /orgs/{org_id}`, account deletion | `worker.handlers` |
+| `cancel_orphaned_subscription` | no | 120 s | 5 | Stripe webhook naming a deleted organisation (`services/billing.py`) | `worker.handlers` |
 | `ingest_upload` | no | 30 min | 3 | `POST /uploads`, `POST /ingest/orders` (key `ingest:<upload_id>[:<n>]`) | `worker.product_handlers` |
 | `rebuild_demand` | no | 30 min | 3 | an accepted orders upload (key `rebuild:<upload_id>`) | `worker.product_handlers` |
 | `backtest` | yes | 6 h | 2 | `POST /backtests` | `worker.product_handlers` |
@@ -632,18 +643,20 @@ lists only the additional product modules.
   email.
 - Sessions: opaque 256-bit token in `__Host-sw_session` (HttpOnly, Secure, SameSite=Lax, Path=/; the cookie is
   `sw_session` without the prefix when `COOKIE_SECURE=false` in development); only its SHA-256 is stored. 12-hour
-  idle and 7-day absolute expiry. Token rotated on login, MFA completion and password change; a password change revokes
-  the user's other sessions and a password reset revokes all of them. A login with MFA enabled creates a pending session (10 minutes) accepted only by
+  idle and 7-day absolute expiry. Token rotated on login, MFA completion, enabling MFA and password change; a
+  password change or enabling MFA revokes the user's other sessions and a password reset revokes all of them. A login with MFA enabled creates a pending session (10 minutes) accepted only by
   `/auth/login/mfa` and `/auth/logout`. Login requires a verified e-mail: 403 `email_not_verified`, returned only
   after a correct password.
 - CSRF: token = base64url(HMAC-SHA256(key = session token, `stockwright/csrf/v1`)); only its SHA-256 is stored. It
-  is returned by `/auth/login`, `/auth/login/mfa`, `/auth/password/change` and `/auth/me` and required in
+  is returned by `/auth/login`, `/auth/login/mfa`, `/auth/password/change`, `/auth/mfa/enable` and `/auth/me` and
+  required in
   `X-CSRF-Token` on every unsafe cookie-authenticated request (constant-time comparison). `Origin` (or `Referer`)
   must equal `APP_ORIGIN` on all unsafe requests, login and register included. Exempt: requests carrying an
   `Authorization` header, and the Stripe webhook.
 - MFA: TOTP (RFC 6238, 30 s, ±1 step) with the secret encrypted by AES-256-GCM under `SECRET_ENCRYPTION_KEY` and
   bound to the user; 10 single-use recovery codes hashed with SHA-256; a used time step is rejected
-  (`users.mfa_last_step`).
+  (`users.mfa_last_step`). Enabling MFA requires the current password and a first code, so the holder of a
+  stolen session cannot enrol an authenticator of their own and lock the owner out.
 - Account enumeration: login, register, forgot-password and resend respond identically whether or not the account
   exists; timing is equalised by hashing a dummy password.
 - Rate limits (Postgres token buckets; 429 `rate_limited` with `Retry-After`): login per IP and per account,
@@ -794,4 +807,5 @@ Every row describes implemented behaviour; the operator's side of each is in RUN
 | Duplicate webhook / upload / job submit | idempotency keys (`billing_events`, upload sha256, job idempotency key) |
 | Late or out-of-order Stripe event | ignored if older than `subscriptions.last_event_at` |
 | Second Checkout while subscribed | 409 `subscription_exists` |
+| Checkout paid after the organisation was deleted (sessions stay payable up to 24 h) | webhook answers `rejected` (`billing_events.error = 'deleted organization'`) and queues `cancel_orphaned_subscription`, which cancels the new Stripe subscription; organisations known only by an `org.deleted` audit entry count as deleted, unknown ones stay `unknown organization` and are not touched |
 | Stripe not configured | billing endpoints return 503 `billing_unavailable`; plan limits still enforced |

@@ -61,7 +61,8 @@ terminator and an SMTP account.
    make up            # = compose up -d --build --wait
    make ps
    ```
-   `migrate` must show `exited (0)`, and api, worker and web `healthy`.
+   `make ps` runs `compose ps -a`, so it also lists exited one-shot jobs: `migrate` must show `Exited (0)`, and
+   api, worker and web `healthy`.
 5. **Create the first account** (the password is read from stdin and never shown):
    ```sh
    compose run --rm -T api create-user --email owner@example.com --display-name "Owner" \
@@ -145,7 +146,8 @@ nothing.
 **`SECRET_ENCRYPTION_KEY`** encrypts TOTP secrets (AES-256-GCM, bound to the user). Sessions, API keys,
 recovery codes and passwords are hashes and do not depend on it. The application has no dual-key decryption, so
 a new key means:
-- Users with MFA cannot pass the TOTP step: decryption fails, and they are refused as if the code were wrong.
+- Users with MFA cannot pass the TOTP step: decryption fails, and they are refused as if the code were wrong
+  (`invalid_mfa_code`, not a 5xx). Each attempt logs the warning `mfa secret could not be decrypted`.
   Recovery codes still work, because they are hashed. Users sign in with a recovery code, disable MFA and enrol again.
 - Users without MFA are unaffected.
 
@@ -214,9 +216,54 @@ Notes:
 - **Off-host copies are your responsibility.** Encrypt before copying, for example
   `tar -C deploy/backups -cf - <stamp> | age -r <recipient> > <stamp>.tar.age`, and keep at least one copy in another
   location. A backup on the same disk as the database protects against operator error, not against losing the host.
-- Verify regularly: `sha256sum -c SHA256SUMS` inside a backup directory. Once a month, restore the latest backup
-  into a scratch database (section 8, steps 2–4, with `RESTORE_DATABASE=stockwright_restore_check`), check row
-  counts, run the integrity check (section 8, step 6) against it, then drop it. The same round trip runs in CI (`tests/ops/test_backup_restore.py` and the `docker` job).
+- Verify regularly: `sha256sum -c SHA256SUMS` inside a backup directory. Once a month, run the restore check
+  below. The same round trip runs in CI (`tests/ops/test_backup_restore.py` and the `docker` job).
+
+### Monthly restore check
+
+This check restores the latest backup into a scratch database while the deployment keeps running. Do not use
+section 8 for it. Section 8 renames the production database and moves the live artifact directory aside, so the
+api and worker would lose every champion artifact. The restore job always uses the live artifact directory
+(`/var/stockwright/artifacts` on the `stockwright-data` volume), and it refuses to extract into a non-empty
+directory. The check therefore restores the database with `--no-artifacts` and only reads the artifact archive,
+without extracting it.
+
+1. **Verify the files and the artifact archive** without extracting anything. The commands run in the restore
+   image as uid 10001, which can read `BACKUP_DIR` even when it is mode 0700:
+   ```sh
+   compose --profile ops run --rm --entrypoint ls restore /backups        # pick the newest; hidden .partial-* are incomplete
+   stamp=20261207T021500Z
+   compose --profile ops run --rm --entrypoint sh restore -c \
+       'cd "/backups/$1" && sha256sum -c SHA256SUMS && cat MANIFEST &&
+        grep -qx artifacts=artifacts.tar.gz MANIFEST && tar -tzf artifacts.tar.gz > /dev/null && echo "artifact archive readable"' \
+       sh "${stamp}"
+   ```
+   The check fails if `artifacts=absent`, which means the backup was taken with `--no-artifacts` and cannot
+   restore models. Find out why.
+2. **Create an empty, bootstrapped scratch database.** `init.sh` makes `stockwright_owner` its owner and grants
+   access the same way as for the production database. Role passwords are re-applied unchanged from
+   `.env.postgres`:
+   ```sh
+   compose exec postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+       -c "DROP DATABASE IF EXISTS stockwright_restore_check" -c "CREATE DATABASE stockwright_restore_check"
+   compose exec -e POSTGRES_DB=stockwright_restore_check postgres bash /docker-entrypoint-initdb.d/10-stockwright.sh
+   ```
+3. **Restore the database only.** `RESTORE_ARGS=--no-artifacts` leaves the live artifact directory untouched.
+   The job still checks the checksums, the roles and the Alembic revision:
+   ```sh
+   make restore BACKUP="${stamp}" RESTORE_DATABASE=stockwright_restore_check RESTORE_ARGS=--no-artifacts
+   ```
+   The output ends with `artifacts: skipped`.
+4. **Check it.** Compare row counts with production, which should be equal or a little higher. Then run the
+   integrity check (section 8, step 6) against the scratch database:
+   ```sh
+   for db in stockwright stockwright_restore_check; do
+       compose exec -T postgres psql -X -U postgres -d "$db" -c \
+           "SELECT (SELECT count(*) FROM organizations) AS orgs, (SELECT count(*) FROM model_versions) AS models"
+   done
+   compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d stockwright_restore_check < scripts/db_integrity.sql
+   ```
+5. **Drop it:** `compose exec postgres psql -U postgres -d postgres -c "DROP DATABASE stockwright_restore_check"`.
 
 ## 7. Scaling
 
@@ -267,8 +314,11 @@ current database is renamed and kept until you drop it.
    Alembic revision with the manifest:
    ```sh
    ls deploy/backups/
-   make restore BACKUP=20261207T021500Z           # RESTORE_DATABASE=<name> to restore elsewhere
+   make restore BACKUP=20261207T021500Z
    ```
+   The job always extracts into the live artifact directory, which is why step 3 moves it aside. To restore into
+   another database while the deployment keeps running, follow the
+   [monthly restore check](#monthly-restore-check) instead (`RESTORE_DATABASE=<name> RESTORE_ARGS=--no-artifacts`).
 5. **Start again.** `migrate` brings an older backup up to the current code's schema:
    ```sh
    make up && make ps
@@ -359,6 +409,10 @@ response; the steps are what the operator does.
   subscription is live answers 409 `subscription_exists`.
 - *Do:* nothing. These are normal, and the log line `billing event rejected` says why. Plan changes go through
   the Customer Portal.
+- *Exception:* the log line `billing event for a deleted organization` means a Checkout opened before an
+  organisation's deletion was paid afterwards; a `cancel_orphaned_subscription` job cancels that subscription.
+  If that job ends `failed` (e.g. Stripe unreachable five times, or no `STOCKWRIGHT_STRIPE_SECRET_KEY`), cancel the
+  subscription named in its payload in the Stripe dashboard and refund the first invoice.
 
 ### 9.8 Corrupt artifact
 - *Designed behaviour:* loading verifies the SHA-256 content address. A mismatch raises `ArtifactCorrupt` (a missing
@@ -409,8 +463,10 @@ response; the steps are what the operator does.
 - *Symptoms:* Postgres `PANIC: could not write`, failed uploads, a failed backup.
 - *Do:* `docker system df -v` and `df -h /var/lib/docker`. Free space safely by removing old images
   (`docker image prune`), lowering `BACKUP_KEEP_DAYS`, and moving backups off-host. Never delete files inside the
-  Postgres volume. Exports accumulate in the data volume under `orgs/<org_id>/exports/`; old export ZIPs can be
-  deleted once downloaded.
+  Postgres volume. Export ZIPs in the data volume under `orgs/<org_id>/exports/` are deleted automatically by
+  the worker's retention job (`STOCKWRIGHT_RETENTION_EXPORT_DAYS`, default 7 days after the export job finished;
+  PRIVACY_REVIEW §5), so they only pile up when the worker's maintenance is not running: check the worker
+  (`compose logs worker`) before deleting anything by hand.
 
 ### 9.15 Sign-in abuse (credential stuffing, MFA brute force)
 - *Designed behaviour:* Postgres token buckets per IP and per account, progressive lockout, and identical responses
@@ -447,7 +503,7 @@ Rollback:
 
 Deletion paths in the product:
 - **Organisation:** an owner deletes it in Settings → Organisation (`DELETE /api/v1/orgs/{org_id}` with
-  `confirm_slug`). The organisation is hidden and its API keys revoked at once. The `delete_org` job then removes
+  `confirm_slug`, the owner's password and, with MFA on, a code or recovery code). The organisation is hidden and its API keys revoked at once. The `delete_org` job then removes
   every tenant row (cascade) and the organisation's directory in the data volume, and cancels the Stripe
   subscription when Stripe is configured.
 - **Account:** the user deletes it in Settings → Security (`DELETE /api/v1/auth/account`). Personal data is scrubbed
@@ -461,18 +517,30 @@ Operator procedure for a request received out of band (e-mail, support ticket):
 2. Ask the user to use the in-app deletion. If they cannot sign in, restore their access through password reset
    first. There is deliberately no operator back door that deletes tenants without the owner. Record the request
    and the date in your ticketing system.
-3. Data that outlives the deletion, which the reply to the requester must mention:
+3. Data that outlives the deletion, which the reply to the requester must mention. The worker's retention job
+   applies the periods below automatically (no operator action); they are the defaults and each is configurable
+   (`STOCKWRIGHT_RETENTION_*`). PRIVACY_REVIEW §5 and §6.3 have the full list.
    - **Backups** keep the data until they age out (`BACKUP_KEEP_DAYS`, default 14 days, plus your off-host
      retention). If a backup from before the deletion is ever restored, re-apply the deletion (section 8, step 7).
-   - **Audit log** entries keep ids and actions, not personal data, by design (accountability).
+   - **Audit log** entries are kept for the life of the deployment, for accountability. Each holds the actor's
+     user or API-key id, the action and its target, the client IP address and free-text details (for example an
+     organisation's old and new names after a rename). Account deletion does not change them; the user id then
+     points at the tombstone row. The IP is cleared after a year (`STOCKWRIGHT_RETENTION_AUDIT_IP_DAYS`, default
+     365 days; the database refuses less than 30). The details are replaced only when the organisation itself is
+     deleted (PRIVACY_REVIEW §6.2).
    - **Container logs** may contain e-mail addresses in job error messages. They rotate at 50 MB per container.
      Ship them to a store with a retention of 30 days or less.
-   - **Finished `send_email` jobs** keep recipient addresses in their payload, because there is no retention job yet.
-     Purge them periodically as superuser:
-     ```sql
-     DELETE FROM jobs WHERE kind = 'send_email' AND status IN ('succeeded', 'failed', 'cancelled')
-       AND finished_at < now() - interval '30 days';
-     ```
+   - **`send_email` jobs:** account deletion at once redacts every job addressed to the user (by user id or
+     address) and cancels queued ones. A job that was running at that moment keeps the address until the payload
+     is reduced to the template name (`STOCKWRIGHT_RETENTION_EMAIL_PAYLOAD_DAYS`, default 30 days after the job
+     finished), like every other finished `send_email` job. Finished jobs are deleted later (`STOCKWRIGHT_RETENTION_JOB_DAYS`,
+     default 90 days), except jobs with an idempotency key, jobs another row refers to, and failed `delete_org`
+     jobs.
+   - **Export archives** built before the deletion include members' e-mail addresses and names. Organisation
+     deletion removes them with the organisation's directory; otherwise they are deleted automatically
+     (`STOCKWRIGHT_RETENTION_EXPORT_DAYS`, default 7 days after the export job finished).
+   - **Invitations** other organisations sent to the address are their data and are deleted 7 days after they
+     are used or expire. **Rate-limit buckets** hold only a hash of the address or IP and go after 24 hours idle.
 
 ## 12. Where things are
 
